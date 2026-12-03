@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '@/components/chains/NextList'
 import { ResizeHandle, usePanelWidth } from '@/components/ResizeHandle'
-import ContactDetail, { ageOf, Avatar, contactOp, prettyDay, workLine } from './ContactDetail'
+import ContactDetail, { ageOf, Allergies, Avatar, Signs, contactOp, prettyDay, workLine } from './ContactDetail'
 import type { Contact } from '@/lib/contacts'
 
 type View = { contacts: Contact[]; today: string; file: string }
@@ -57,7 +57,7 @@ export default function ContactsTab({ initialId, onFlash }: { initialId: string 
     const needle = q.trim().toLowerCase()
     const all = view?.contacts ?? []
     if (!needle) return all
-    return all.filter((c) => [c.name, c.relation, c.jobTitle, c.company, c.about, ...c.emails, ...c.phones.map((p) => p.number), ...c.links.flatMap((l) => [l.url, l.handle]), c.address, ...c.tags, ...c.notes.map((n) => `${n.title} ${n.text}`)]
+    return all.filter((c) => [c.name, c.relation, c.jobTitle, c.company, ...c.allergies, c.about, ...c.emails, ...c.phones.map((p) => p.number), ...c.links.flatMap((l) => [l.url, l.handle]), c.address, ...c.tags, ...c.notes.map((n) => `${n.title} ${n.text}`)]
       .some((s) => s?.toLowerCase().includes(needle)))
   }, [view, q])
   const open = view?.contacts.find((c) => c.id === selected) ?? null
@@ -121,6 +121,8 @@ export default function ContactsTab({ initialId, onFlash }: { initialId: string 
                       {[c.phone, c.email].filter(Boolean).join(' · ')}
                     </span>
                   )}
+                  <Signs c={c} className="mt-1.5 text-[11px] text-gray-600" />
+                  <Allergies list={c.allergies} className="mt-1.5" />
                   {c.links.length > 0 && (
                     <span className="mt-1 block truncate text-[11px] text-gray-500">{c.links.map((l) => (l.kind === 'website' ? l.url.replace(/^https?:\/\/(www\.)?/i, '') : l.name)).join(' · ')}</span>
                   )}

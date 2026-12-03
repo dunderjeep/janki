@@ -9,6 +9,7 @@
  *   :JOB_TITLE: …
  *   :COMPANY:  …            where they work (vCard's ORG)
  *   :BLOOD_TYPE: O+
+ *   :ALLERGIES: peanuts, penicillin   split by commas
  *   :LINKS:    https://linkedin.com/in/… https://bsky.app/profile/…   what each is, read from its address
  *   :PHONE:    +47 900 00 000 (mobile); 22 33 44 55 (work)   numbers split by ";", a label in brackets
  *   :EMAIL:    sam@school.no sam@gmail.com                   split by spaces, the primary first (as org-contacts)
@@ -89,6 +90,7 @@ export type Contact = {
   jobTitle: string | null
   company: string | null
   bloodType: string | null
+  allergies: string[]
   /** Their profiles and sites: LinkedIn, Instagram, Bluesky, a website… */
   links: ContactLink[]
   /** Their picture's content ID (served by /api/gtd/blob/<cid>), or null. */
@@ -225,6 +227,7 @@ function readContact(note: NoteRecord, start: number, end: number, entries: CalE
     jobTitle: getProperty(h, 'JOB_TITLE'),
     company: getProperty(h, 'COMPANY'),
     bloodType: getProperty(h, 'BLOOD_TYPE'),
+    allergies: (getProperty(h, 'ALLERGIES') ?? '').split(',').map((a) => a.trim()).filter(Boolean),
     links: linksOf(getProperty(h, 'LINKS')),
     photo: CID.test(getProperty(h, 'PHOTO') ?? '') ? getProperty(h, 'PHOTO') : null,
     phone: phones[0]?.number ?? null,
@@ -286,7 +289,7 @@ function locateItem(note: NoteRecord, contactId: string, itemId: string): number
 }
 
 export type ContactInput = {
-  name?: unknown; relation?: unknown; jobTitle?: unknown; company?: unknown; bloodType?: unknown; links?: unknown; address?: unknown; tags?: unknown; about?: unknown
+  name?: unknown; relation?: unknown; jobTitle?: unknown; company?: unknown; bloodType?: unknown; allergies?: unknown; links?: unknown; address?: unknown; tags?: unknown; about?: unknown
   /** One number, or all of them as [{ number, label }] (the first shown first). */
   phone?: unknown; phones?: unknown
   /** One address, or all of them, the primary first. */
@@ -320,6 +323,11 @@ function applyFields(h: Heading, c: ContactInput) {
     const b = text(c.bloodType, 4, 'blood type').toUpperCase().replace('−', '-')
     if (b && !(BLOOD_TYPES as readonly string[]).includes(b)) throw new ChainError('A blood type is like O+ or AB-')
     setProperty(h, 'BLOOD_TYPE', b || null)
+  }
+  if (c.allergies !== undefined) {
+    const raw = Array.isArray(c.allergies) ? c.allergies : String(c.allergies ?? '').split(',')
+    const list = [...new Set(raw.slice(0, 30).map((a) => text(a, 60, 'An allergy').replace(/,/g, ' ').trim()).filter(Boolean))]
+    setProperty(h, 'ALLERGIES', list.join(', ') || null)
   }
   if (c.links !== undefined) {
     const list = (Array.isArray(c.links) ? c.links : []).slice(0, 20).map((l) => String(l ?? '').trim()).filter(Boolean).map((l) => {

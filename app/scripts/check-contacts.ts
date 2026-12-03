@@ -13,6 +13,7 @@ import { noteAt, orgText, setNotesHost, updateNoteAt, type NotesDb } from 'notes
 import {
   addEvent, addNote, addReminder, createContact, finishReminder, updateContact, listContacts, mostActive, registerContacts, reminderStamp, setDates, updateEvent,
 } from '../src/lib/contacts'
+import { chineseSign, westernSign } from '../src/lib/contactSigns'
 import { registerTouched } from '../src/lib/chains/touched'
 import { calendarRange } from '../src/lib/calendar'
 import { tasksList } from '../src/lib/orgAgenda'
@@ -116,6 +117,23 @@ async function main() {
     await assert.rejects(updateContact(DID, ola, { links: ['not a link'] }), /not a web address/)
     await updateContact(DID, ola, { links: [] })
     assert.deepEqual((await listContacts(DID)).contacts.find((c) => c.id === ola)!.links, [])
+
+    // Allergies: a list, kept as one line split by commas.
+    await updateContact(DID, ola, { allergies: 'peanuts, penicillin,  , peanuts' })
+    assert.deepEqual((await listContacts(DID)).contacts.find((c) => c.id === ola)!.allergies, ['peanuts', 'penicillin'])
+    await updateContact(DID, ola, { allergies: [] })
+    assert.deepEqual((await listContacts(DID)).contacts.find((c) => c.id === ola)!.allergies, [])
+
+    // Star signs: the Chinese year turns at the Lunar New Year, not on 1 January.
+    assert.equal(westernSign(3, 12).name, 'Pisces')
+    assert.equal(westernSign(3, 21).name, 'Aries')
+    assert.equal(westernSign(12, 25).name, 'Capricorn')
+    assert.equal(westernSign(1, 19).name, 'Capricorn')
+    assert.equal(westernSign(1, 20).name, 'Aquarius')
+    assert.equal(chineseSign(2015, 3, 12)!.name, 'Wood Goat')
+    assert.equal(chineseSign(2024, 2, 9)!.name, 'Water Rabbit')
+    assert.equal(chineseSign(2024, 2, 10)!.name, 'Wood Dragon')
+    assert.equal(chineseSign(1984, 1, 31)!.name, 'Water Pig')
 
     // Blood type: one of the eight, or none.
     await updateContact(DID, ola, { bloodType: 'ab-' })

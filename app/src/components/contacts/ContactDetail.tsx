@@ -11,6 +11,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api } from '@/components/chains/NextList'
 import type { Contact, ContactDate, ContactEvent, ContactPhone } from '@/lib/contacts'
 import { describeLink, LINK_EXAMPLES, normalizeLink } from '@/lib/contactLinks'
+import { chineseSign, westernSign } from '@/lib/contactSigns'
 
 export const contactOp = (body: Record<string, unknown>) => api<{ ok?: boolean; id?: string }>('/api/contacts', 'POST', body)
 
@@ -20,9 +21,40 @@ const yearsSince = (d: ContactDate, today: string) => {
   return y - d.year! - (m < d.month || (m === d.month && day < d.day) ? 1 : 0)
 }
 /** How old they are today, from a birthday whose year is known; null without one. */
+const BIRTHDAY = /birth|bursdag|fødselsdag/i
 export const ageOf = (c: Pick<Contact, 'dates'>, today: string) => {
-  const b = c.dates.find((d) => d.year && /birth|bursdag|fødselsdag/i.test(d.label))
+  const b = c.dates.find((d) => d.year && BIRTHDAY.test(d.label))
   return b && today ? yearsSince(b, today) : null
+}
+
+/** Their star signs, from their birthday: the western one from the day, the Chinese one only with a year. */
+export function signsOf(c: Pick<Contact, 'dates'>) {
+  const b = c.dates.find((d) => BIRTHDAY.test(d.label) && d.year) ?? c.dates.find((d) => BIRTHDAY.test(d.label))
+  if (!b) return null
+  return { western: westernSign(b.month, b.day), chinese: b.year ? chineseSign(b.year, b.month, b.day) : null }
+}
+
+/** "♓ Pisces · 🐐 Wood Goat", from their birthday. */
+export function Signs({ c, className = '' }: { c: Pick<Contact, 'dates'>; className?: string }) {
+  const s = signsOf(c)
+  if (!s) return null
+  return (
+    <span className={`block ${className}`} title="From their birthday">
+      <span>{s.western.glyph} {s.western.name}</span>
+      {s.chinese && <span> · {s.chinese.glyph} {s.chinese.name}</span>}
+    </span>
+  )
+}
+
+/** Their allergies, for a card or their page. */
+export function Allergies({ list, className = '' }: { list: string[]; className?: string }) {
+  if (list.length === 0) return null
+  return (
+    <span className={`flex flex-wrap items-baseline gap-1 ${className}`}>
+      <span className="text-xs font-medium text-red-800">⚠ Allergies:</span>
+      {list.map((a) => <span key={a} className="rounded bg-red-50 px-1.5 py-px text-xs text-red-800 ring-1 ring-red-200">{a}</span>)}
+    </span>
+  )
 }
 const BLOODS = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-']
 
@@ -298,6 +330,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
           <p className="text-xs text-gray-500">
             {[c.relation, ageOf(c, today) !== null && `age ${ageOf(c, today)}`, ...c.tags.map((t) => `#${t}`)].filter(Boolean).join(' · ') || 'No relation set'}
           </p>
+          <Signs c={c} className="mt-0.5 text-xs text-gray-600" />
         </div>
         <span className="flex shrink-0 flex-wrap justify-end gap-3 text-xs">
           <button className="text-sky-800 hover:underline" onClick={() => (editing ? setEditing(false) : startEditing())}>{editing ? 'Cancel' : 'Edit'}</button>
@@ -313,7 +346,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
           const ordered = [emails[primary], ...emails.filter((_, i) => i !== primary)].map((x) => x?.trim()).filter(Boolean)
           const ok = await run(() => contactOp({
             op: 'update', id: c.id, contact: {
-              name: f.get('name'), relation: f.get('relation'), jobTitle: f.get('jobTitle'), company: f.get('company'), bloodType: f.get('bloodType'), address: f.get('address'), about: f.get('about'),
+              name: f.get('name'), relation: f.get('relation'), jobTitle: f.get('jobTitle'), company: f.get('company'), allergies: f.get('allergies'), bloodType: f.get('bloodType'), address: f.get('address'), about: f.get('about'),
               emails: ordered, phones: phones.filter((p) => p.number.trim()), links: [...sites, ...links].filter((l) => l.trim()),
               tags: String(f.get('tags') ?? '').split(/[,\s]+/).filter(Boolean),
             },
@@ -330,7 +363,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
               {BLOODS.map((b) => <option key={b} value={b}>{b.replace('-', '−')}</option>)}
             </select>
           </label>
-          <span className="hidden sm:block" />
+          <label className="text-xs text-gray-600">Allergies<input name="allergies" defaultValue={c.allergies.join(', ')} placeholder="peanuts, penicillin" className={input} /></label>
           <ListsEditor emails={emails} setEmails={setEmails} primary={primary} setPrimary={setPrimary} phones={phones} setPhones={setPhones} />
           <LinksEditor what="Websites" hint="their own sites, blogs, shops" add="+ website" examples={['example.com']} links={sites} setLinks={setSites} />
           <LinksEditor what="Social links" hint="LinkedIn, Instagram, Bluesky… paste the address" add="+ link" examples={LINK_EXAMPLES.map(([, e]) => e).slice(0, -1)} links={links} setLinks={setLinks} />
@@ -351,7 +384,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
             }}>Delete contact</button>
           </div>
         </form>
-      ) : (c.phones.length > 0 || c.emails.length > 0 || c.links.length > 0 || c.address || c.bloodType || c.about) && (
+      ) : (c.phones.length > 0 || c.emails.length > 0 || c.links.length > 0 || c.address || c.bloodType || c.allergies.length > 0 || c.about) && (
         <div className="space-y-1 text-sm text-gray-700">
           {c.phones.length > 0 && (
             <ul className="flex flex-wrap gap-x-4 gap-y-0.5">
@@ -398,6 +431,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
               ))}
             </ul>
           )}
+          <Allergies list={c.allergies} />
           {c.bloodType && <p><span aria-hidden className="mr-1 text-xs">🩸</span>Blood type {c.bloodType.replace('-', '−')}</p>}
           {c.address && <p>📍 <PlaceLink place={c.address} className="text-sky-800 hover:underline" /></p>}
           {c.about && <p className="whitespace-pre-wrap text-gray-600">{c.about}</p>}
