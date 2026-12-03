@@ -164,6 +164,15 @@ const APPS: AppTile[] = [
     tile: 'from-violet-500 to-rose-600',
   },
   {
+    href: '/listening',
+    title: 'Dude Listens',
+    subtitle: 'Your music, wherever it lives',
+    description:
+      'A music player of your own: your MP3s and FLACs, YouTube, Spotify, SoundCloud and Bandcamp links, in one library with playlists. Find songs you only know by name and hear a preview. The player sits in the header of every page, or pops out into its own window, so it plays on across apps.',
+    glyph: '🎧',
+    tile: 'from-emerald-500 to-sky-700',
+  },
+  {
     href: '/cyber',
     title: 'Cyber',
     subtitle: 'How attacks get stopped, and your own checks',

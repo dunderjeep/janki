@@ -237,7 +237,7 @@ export async function messageAction(uid: string, id: string, action: Action): Pr
  */
 export type Decision =
   | { kind: 'send'; target: string; title?: string; when?: string; archive?: boolean }
-  | { kind: 'reference'; place: string; someday?: string }
+  | { kind: 'reference'; place: string; someday?: string; status?: string }
   | { kind: 'read' }
   | { kind: 'archive' }
   | { kind: 'trash' }
@@ -271,13 +271,13 @@ async function decide(uid: string, m: MessageRow, d: Decision): Promise<string> 
     const ref = mailHost().reference
     if (!ref) throw new AppError('There is nowhere to file references', 404)
     const from = m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr
-    const { label } = await ref.put(uid, d.place, {
+    const { label, status } = await ref.put(uid, d.place, {
       title: taskTitle(m.subject), body: bodyOf(m), from, date: m.sentAt ? m.sentAt.toISOString().slice(0, 10) : null,
-      someday: d.someday?.trim() || undefined,
+      someday: d.someday?.trim() || undefined, status: d.status || undefined,
     })
     await act(account, m, 'archive')
     await removeLocal(m.id)
-    return `Filed under ${label}${d.someday?.trim() ? ', with a someday item' : ''}, and archived`
+    return `Filed under ${label}${status ? `, now ${status}` : ''}${d.someday?.trim() ? ', with a someday item' : ''}, and archived`
   }
   if (d.kind === 'read') {
     const reading = mailHost().reading

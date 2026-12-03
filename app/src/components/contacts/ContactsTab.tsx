@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '@/components/chains/NextList'
 import { ResizeHandle, usePanelWidth } from '@/components/ResizeHandle'
-import ContactDetail, { Avatar, contactOp, prettyDay, workLine } from './ContactDetail'
+import ContactDetail, { ageOf, Avatar, contactOp, prettyDay, workLine } from './ContactDetail'
 import type { Contact } from '@/lib/contacts'
 
 type View = { contacts: Contact[]; today: string; file: string }
@@ -57,7 +57,7 @@ export default function ContactsTab({ initialId, onFlash }: { initialId: string 
     const needle = q.trim().toLowerCase()
     const all = view?.contacts ?? []
     if (!needle) return all
-    return all.filter((c) => [c.name, c.relation, c.jobTitle, c.company, c.about, ...c.emails, ...c.phones.map((p) => p.number), c.address, ...c.tags, ...c.notes.map((n) => `${n.title} ${n.text}`)]
+    return all.filter((c) => [c.name, c.relation, c.jobTitle, c.company, c.about, ...c.emails, ...c.phones.map((p) => p.number), ...c.links.flatMap((l) => [l.url, l.handle]), c.address, ...c.tags, ...c.notes.map((n) => `${n.title} ${n.text}`)]
       .some((s) => s?.toLowerCase().includes(needle)))
   }, [view, q])
   const open = view?.contacts.find((c) => c.id === selected) ?? null
@@ -113,13 +113,16 @@ export default function ContactsTab({ initialId, onFlash }: { initialId: string 
                     <span className="min-w-0">
                       <span className="block text-sm font-semibold text-gray-900 break-words">{c.name}</span>
                       {(c.jobTitle || c.company) && <span className="block truncate text-xs text-gray-700">{workLine(c)}</span>}
-                      <span className="block text-xs text-gray-500">{[c.relation, ...c.tags.map((t) => `#${t}`)].filter(Boolean).join(' · ') || ' '}</span>
+                      <span className="block text-xs text-gray-500">{[c.relation, ageOf(c, today) !== null && `age ${ageOf(c, today)}`, ...c.tags.map((t) => `#${t}`)].filter(Boolean).join(' · ') || ' '}</span>
                     </span>
                   </span>
                   {(c.phone || c.email) && (
                     <span className="mt-2 block truncate text-xs text-gray-500">
                       {[c.phone, c.email].filter(Boolean).join(' · ')}
                     </span>
+                  )}
+                  {c.links.length > 0 && (
+                    <span className="mt-1 block truncate text-[11px] text-gray-500">{c.links.map((l) => (l.kind === 'website' ? l.url.replace(/^https?:\/\/(www\.)?/i, '') : l.name)).join(' · ')}</span>
                   )}
                   {n && <span className="mt-2 block text-xs text-gray-700">{n.kind === 'anniversary' ? '🎂' : n.kind === 'reminder' ? '⏰' : '●'} {n.title} · {when(n.date, today)}</span>}
                   {c.notes[0] && <span className="mt-1 block truncate text-xs text-gray-500">✎ {c.notes[0].title}</span>}

@@ -492,7 +492,7 @@ export async function logNote(uid: string, id: string, input: { note?: unknown; 
 }
 
 /** Jobs an email can be filed with, open ones first, then the most recently touched. */
-export async function jobsToFileTo(uid: string): Promise<{ id: string; label: string; company: string }[]> {
+export async function jobsToFileTo(uid: string): Promise<{ id: string; label: string; company: string; status: Status }[]> {
   await wakeParked(uid)
   const apps = await db
     .select({ id: joblowskiApplications.id, company: joblowskiApplications.company, role: joblowskiApplications.role, status: joblowskiApplications.status })
@@ -503,6 +503,7 @@ export async function jobsToFileTo(uid: string): Promise<{ id: string; label: st
   return [...apps.filter((a) => open(a.status)), ...apps.filter((a) => !open(a.status))].map((a) => ({
     id: a.id,
     company: a.company,
+    status: a.status as Status,
     label: `${a.company} – ${a.role}${open(a.status) ? '' : ` (${STATUS_LABEL[a.status as Status] ?? a.status})`}`,
   }))
 }
@@ -510,16 +511,20 @@ export async function jobsToFileTo(uid: string): Promise<{ id: string; label: st
 /**
  * An email kept in the job's history, so it can leave the mailbox: the first
  * line says who wrote and about what, the rest is the email, opened on demand.
+ * With a status (a "no thanks" email: rejected), the job moves to it as well,
+ * just as changing it in the tracker would.
  */
-export async function fileEmail(uid: string, id: string, email: { title: string; from: string; date: string | null; body: string }) {
+export async function fileEmail(uid: string, id: string, email: { title: string; from: string; date: string | null; body: string; status?: string }) {
   const app = await ownedApplication(uid, id)
   const who = email.from.replace(/\s*<[^>]*>\s*$/, '').trim() || email.from
   const head = `${EMAIL_PREFIX}${who}: ${email.title}`.replace(/[\r\n]+/g, ' ').slice(0, 300)
   const note = `${head}\n\n${email.body.trim()}`.slice(0, 100_000)
   const at = email.date && /^\d{4}-\d{2}-\d{2}$/.test(email.date) ? new Date(`${email.date}T12:00:00`) : new Date()
+  const moveTo = email.status && email.status !== app.status ? statusOf(email.status) : null
   await db.insert(joblowskiStatusEvents).values({ applicationId: id, ownerUid: uid, status: null, note, at })
-  await db.update(joblowskiApplications).set({ updatedAt: new Date() }).where(eq(joblowskiApplications.id, id))
-  return { label: `${app.company} – ${app.role}` }
+  if (moveTo) await updateApplication(uid, id, { status: moveTo })
+  else await db.update(joblowskiApplications).set({ updatedAt: new Date() }).where(eq(joblowskiApplications.id, id))
+  return { label: `${app.company} – ${app.role}`, status: moveTo ? STATUS_LABEL[moveTo] : undefined }
 }
 
 /**

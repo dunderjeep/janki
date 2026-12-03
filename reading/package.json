@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "description": "A reading list: documents to read (PDF, HTML, Markdown, text, or an email sent from Mail), read in a quiet reader that remembers where you got to.",
+  "description": "A reading list: documents to read (PDF, HTML, Markdown, text, or an email sent from Mail), read in a quiet reader that remembers where you got to. Books, Watching and Listening beside it.",
   "type": "module",
   "exports": {
     "./api": "./src/api.ts",
@@ -12,14 +12,19 @@
     "./server": "./src/server.ts",
     "./watch-api": "./src/watch/api.ts",
     "./watch-ui": "./src/watch/ui/index.ts",
-    "./ui": "./src/ui/index.ts"
+    "./ui": "./src/ui/index.ts",
+    "./listen-api": "./src/listen/api.ts",
+    "./listen-ui": "./src/listen/ui/index.ts",
+    "./listen-player": "./src/listen/player/index.ts"
   },
   "dependencies": {
     "@janki/app-kit": "*",
     "dompurify": "3.3.3",
     "drizzle-orm": "^0.45.1",
     "marked": "^18.1.3",
-    "nanoid": "^5.1.6"
+    "music-metadata": "^13.0.5",
+    "nanoid": "^5.1.6",
+    "@aws-sdk/client-s3": "^3.1004.0"
   },
   "peerDependencies": {
     "next": ">=15",

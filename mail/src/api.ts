@@ -25,7 +25,11 @@ function decisionFrom(v: unknown): Decision {
   const d = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   if (d.kind === 'archive' || d.kind === 'trash' || d.kind === 'keep' || d.kind === 'read') return { kind: d.kind }
   if (d.kind === 'reference' && typeof d.place === 'string' && d.place) {
-    return { kind: 'reference', place: d.place, someday: typeof d.someday === 'string' ? d.someday.slice(0, 300) : undefined }
+    return {
+      kind: 'reference', place: d.place,
+      someday: typeof d.someday === 'string' ? d.someday.slice(0, 300) : undefined,
+      status: typeof d.status === 'string' && d.status ? d.status.slice(0, 40) : undefined,
+    }
   }
   if (d.kind === 'send' && typeof d.target === 'string') {
     return {

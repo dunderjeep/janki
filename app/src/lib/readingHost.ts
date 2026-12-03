@@ -4,7 +4,8 @@
  * project page's Documents tab. Mail puts emails on the list through this too
  * (see lib/mailHost).
  * Claude reads a hand-written reading list into books for Books' import, and
- * a watch list into titles for Watching's.
+ * a watch list into titles for Watching's. Listening keeps uploaded music in
+ * the media bucket.
  * Imported for its side effect by the Reading page and API, and by Mail's host.
  */
 import { auth } from '@/auth'
@@ -17,6 +18,7 @@ import { complete } from './readingComplete'
 import '@/lib/joblowskiHost'
 import { fileDocument, jobsToFileTo } from 'joblowski/server'
 import { sql } from 'drizzle-orm'
+import { MEDIA_BUCKET, s3 } from '@/lib/storage'
 
 setReadingHost({
   db: db as unknown as ReadingDb,
@@ -48,4 +50,6 @@ setReadingHost({
     const img = await fetchRemoteImage(url, { accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8,text/html;q=0.7,*/*;q=0.5' })
     return { bytes: img.bytes, type: img.contentType }
   },
+  // Listening's uploaded music: the media bucket, under listen/<uid>/.
+  bucket: { client: s3, name: MEDIA_BUCKET },
 })

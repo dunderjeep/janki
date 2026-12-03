@@ -20,11 +20,15 @@ import type { ChainNode } from '@/lib/chains/tree'
 import { stripLinks } from '@/lib/orgDailies'
 import '@/lib/joblowskiHost'
 import { fileEmail, jobsToFileTo } from 'joblowski/server'
+import { STATUSES, STATUS_LABEL } from 'joblowski/types'
+
+/** A job's statuses, offered as its email is filed (a "no thanks": rejected). */
+const JOB_STATUSES = STATUSES.map((key) => ({ key, label: STATUS_LABEL[key] }))
 
 export const CATCH_ALL = 'catchall'
 const CATCH_ALL_TITLE = 'Reference'
 
-export type Place = { key: string; label: string; group?: string; section?: string; match?: string[] }
+export type Place = { key: string; label: string; group?: string; section?: string; match?: string[]; statuses?: { key: string; label: string }[]; status?: string }
 
 const open = (n: ChainNode) => !n.done
 
@@ -52,7 +56,7 @@ export async function referencePlaces(uid: string, did: string): Promise<Place[]
     { key: CATCH_ALL, label: 'Reference (not sure where)' },
     ...money.filter(open).map((n) => ({ key: `money:${n.id}`, label: label(n), group: 'Money' })),
     ...life.filter((n) => open(n) && !n.todo && n.title !== CATCH_ALL_TITLE).map((n) => ({ key: `life:${n.id}`, label: label(n), group: 'Life' })),
-    ...(await jobsToFileTo(uid)).map((j) => ({ key: `job:${j.id}`, label: j.label, section: 'Job', match: [j.company] })),
+    ...(await jobsToFileTo(uid)).map((j) => ({ key: `job:${j.id}`, label: j.label, section: 'Job', match: [j.company], statuses: JOB_STATUSES, status: j.status })),
   ]
 }
 
@@ -63,7 +67,7 @@ const flat = (s: string) => s.replace(/[\r\n]+/g, ' ').trim()
 
 /** Keeps an email (or anything) as reference under a place. Returns the place's name. */
 export async function fileReference(uid: string, did: string, place: string,
-  item: { title: string; body: string; from: string; date: string | null; someday?: string }): Promise<{ label: string }> {
+  item: { title: string; body: string; from: string; date: string | null; someday?: string; status?: string }): Promise<{ label: string; status?: string }> {
   // A job: the email is kept with it in Joblowski, under the job's Emails.
   const job = /^job:([\w-]{1,64})$/.exec(place)
   if (job) {

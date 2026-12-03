@@ -30,7 +30,7 @@ import { isApi, isOpen, lockedDown } from '@/lib/lockdown'
 
 const { auth } = NextAuth(authConfig)
 
-const PROTECTED = ['/srs', '/site-editor', '/radio', '/banki', '/bokki', '/porcupin', '/sketch', '/scatterbrain', '/joblowski', '/nutrilabel', '/dough', '/next', '/project', '/daily', '/org', '/mail', '/reading', '/watching', '/sheets', '/wishlist', '/thinki', '/cyber', '/gopher', '/food-pairing', '/nanoking', '/leopardy/host']
+const PROTECTED = ['/srs', '/site-editor', '/radio', '/banki', '/bokki', '/porcupin', '/sketch', '/scatterbrain', '/joblowski', '/nutrilabel', '/dough', '/next', '/project', '/daily', '/org', '/mail', '/reading', '/watching', '/listening', '/sheets', '/wishlist', '/thinki', '/cyber', '/gopher', '/food-pairing', '/nanoking', '/leopardy/host']
 
 const SITE_HOSTS = parseSiteHosts(process.env.SITE_HOSTS)
 

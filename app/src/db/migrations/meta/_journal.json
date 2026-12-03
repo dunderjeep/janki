@@ -498,6 +498,13 @@
       "when": 1807300000000,
       "tag": "0071_reading_watch",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "7",
+      "when": 1807400000000,
+      "tag": "0072_reading_listen",
+      "breakpoints": true
     }
   ]
 }

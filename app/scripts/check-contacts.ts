@@ -107,6 +107,16 @@ async function main() {
     assert.equal(o2.company, null)
     assert.equal(o2.photo, null)
 
+    // Links: what each is comes from its address.
+    await updateContact(DID, ola, { links: ['linkedin.com/in/ola-n', 'https://www.instagram.com/ola/', 'bsky.app/profile/ola.bsky.social', 'https://mastodon.social/@ola', 'ola.no', ''] })
+    const ls = (await listContacts(DID)).contacts.find((c) => c.id === ola)!.links
+    assert.deepEqual(ls.map((l) => [l.kind, l.handle]), [['linkedin', '@ola-n'], ['instagram', '@ola'], ['bluesky', '@ola.bsky.social'], ['mastodon', '@ola@mastodon.social'], ['website', null]])
+    assert.equal(ls[0].url, 'https://linkedin.com/in/ola-n')
+    await assert.rejects(updateContact(DID, ola, { links: ['javascript:alert(1)'] }), /not a web address/)
+    await assert.rejects(updateContact(DID, ola, { links: ['not a link'] }), /not a web address/)
+    await updateContact(DID, ola, { links: [] })
+    assert.deepEqual((await listContacts(DID)).contacts.find((c) => c.id === ola)!.links, [])
+
     // Blood type: one of the eight, or none.
     await updateContact(DID, ola, { bloodType: 'ab-' })
     assert.equal((await listContacts(DID)).contacts.find((c) => c.id === ola)!.bloodType, 'AB-')

@@ -39,12 +39,18 @@ export type ReferencePlace = {
    */
   section?: string
   match?: string[]
+  /**
+   * Statuses the place can be moved to as the email is filed (a job: rejected),
+   * and the one it has now. Filing with another one moves it.
+   */
+  statuses?: { key: string; label: string }[]
+  status?: string
 }
 
 export type Reference = {
   /** Where a reference can go; the first is the catch-all for "not sure where". */
   places: (uid: string) => Promise<ReferencePlace[]>
-  put: (uid: string, place: string, item: { title: string; body: string; from: string; date: string | null; someday?: string }) => Promise<{ label: string }>
+  put: (uid: string, place: string, item: { title: string; body: string; from: string; date: string | null; someday?: string; status?: string }) => Promise<{ label: string; status?: string }>
 }
 
 /**

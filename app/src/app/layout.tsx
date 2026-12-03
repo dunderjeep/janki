@@ -5,6 +5,7 @@ import Link from 'next/link'
 import Logo from '@/components/Logo'
 import { JoblowskiNavIcon } from 'joblowski/ui'
 import BinauralBeatsPlayer from '@/components/BinauralBeatsPlayer'
+import { ListenDock } from 'reading/listen-player'
 import BreathPractice from '@/components/BreathPractice'
 import PomodoroTimer from '@/components/PomodoroTimer'
 import Providers from '@/components/Providers'
@@ -181,6 +182,15 @@ const NAV_LINKS: { href: string; label: string; icon: ReactNode; daily?: DailyAc
       <rect x="3" y="7" width="18" height="12" rx="1.5" />
       <path d="M9 3.5l3 3.5 3-3.5" />
       <line x1="8" y1="21" x2="16" y2="21" />
+    </Ico>,
+  },
+  {
+    href: '/listening', label: 'Dude Listens',
+    icon: <Ico>
+      {/* a record, a stylus resting on it */}
+      <circle cx="11" cy="13" r="8" />
+      <circle cx="11" cy="13" r="2" />
+      <path d="M16 3.5l4 1.5-3 7" />
     </Ico>,
   },
   {
@@ -382,6 +392,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
               <nav aria-label="Main navigation" className="min-w-0 overflow-x-auto max-sm:order-last max-sm:w-full">
                 <NavBar items={NAV_LINKS} />
               </nav>
+              <ListenDock />
               <PomodoroTimer />
               <BreathPractice />
               <BinauralBeatsPlayer />

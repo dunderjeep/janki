@@ -145,6 +145,14 @@ async function watching(uid: string): Promise<TileExtra> {
   return last ? { image: last.image, caption: last.title } : {}
 }
 
+/** Dude Listens: the cover of the track played last. */
+async function listening(uid: string): Promise<TileExtra> {
+  await import('@/lib/readingHost')
+  const { lastTouched } = await import('reading/listen-api')
+  const last = await lastTouched(uid)
+  return last ? { image: last.image, caption: last.title } : {}
+}
+
 /** Wishlist: the picture of the thing changed last. */
 async function wishlist(uid: string): Promise<TileExtra> {
   await import('@/lib/wishlistHost')
@@ -162,7 +170,7 @@ async function sketch(uid: string): Promise<TileExtra> {
 
 const LOOKUPS: Record<string, (uid: string) => Promise<TileExtra>> = {
   '/mail': mail, '/reading': reading, '/sheets': sheets, '/next': next, '/quilt/org': focus, '/srs': srs, '/porcupin': porcupin, '/sketch': sketch, '/dough': dough, '/joblowski': joblowski,
-  '/reading/books': books, '/watching': watching, '/wishlist': wishlist, '/thinki': thinki,
+  '/reading/books': books, '/watching': watching, '/listening': listening, '/wishlist': wishlist, '/thinki': thinki,
 }
 
 /** Every app's extra, by its href, looked up side by side; an app that takes over 5 s is left out. */

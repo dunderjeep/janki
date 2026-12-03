@@ -10,6 +10,7 @@ import { PlaceLink } from '@/components/PlaceLink'
 import { useEffect, useRef, useState } from 'react'
 import { api } from '@/components/chains/NextList'
 import type { Contact, ContactDate, ContactEvent, ContactPhone } from '@/lib/contacts'
+import { describeLink, LINK_EXAMPLES, normalizeLink } from '@/lib/contactLinks'
 
 export const contactOp = (body: Record<string, unknown>) => api<{ ok?: boolean; id?: string }>('/api/contacts', 'POST', body)
 
@@ -17,6 +18,11 @@ export const contactOp = (body: Record<string, unknown>) => api<{ ok?: boolean; 
 const yearsSince = (d: ContactDate, today: string) => {
   const [y, m, day] = today.split('-').map(Number)
   return y - d.year! - (m < d.month || (m === d.month && day < d.day) ? 1 : 0)
+}
+/** How old they are today, from a birthday whose year is known; null without one. */
+export const ageOf = (c: Pick<Contact, 'dates'>, today: string) => {
+  const b = c.dates.find((d) => d.year && /birth|bursdag|fødselsdag/i.test(d.label))
+  return b && today ? yearsSince(b, today) : null
 }
 const BLOODS = ['O+', 'O-', 'A+', 'A-', 'B+', 'B-', 'AB+', 'AB-']
 
@@ -81,6 +87,35 @@ async function uploadPhoto(id: string, file: File) {
   if (!res.ok) throw new Error(body.error ?? 'Could not keep that picture')
 }
 
+/** A website as people say it: "ola.no/blog", without https:// or www. */
+const siteText = (url: string) => url.replace(/^https?:\/\/(www\.)?/i, '').replace(/\/$/, '')
+
+/**
+ * The picture in a paste or a drop, as Porcupin reads one: an image file, or
+ * the first <img> of copied web content (a data: address, or a web address
+ * fetched through Porcupin's guarded fetch). Plain text and links are not pictures.
+ */
+async function pictureIn(data: DataTransfer): Promise<File | null> {
+  const file = Array.from(data.files ?? []).find((f) => f.type.startsWith('image/'))
+    ?? Array.from(data.items ?? []).filter((i) => i.kind === 'file' && i.type.startsWith('image/')).map((i) => i.getAsFile()).find(Boolean)
+  if (file) return file
+  const html = data.getData('text/html')
+  const src = html ? new DOMParser().parseFromString(html, 'text/html').querySelector('img')?.getAttribute('src') : null
+  if (!src) return null
+  if (src.startsWith('data:image/')) {
+    const blob = await (await fetch(src)).blob()
+    return new File([blob], 'pasted', { type: blob.type })
+  }
+  if (!/^https?:\/\//i.test(src)) return null
+  const res = await fetch('/api/porcupin/fetch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: src }) })
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Could not fetch that picture')
+  const blob = await res.blob()
+  return blob.type.startsWith('image/') ? new File([blob], 'pasted', { type: blob.type }) : null
+}
+
+const isEditable = (t: EventTarget | null) =>
+  t instanceof HTMLElement && (t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName))
+
 const PHONE_LABELS = ['mobile', 'home', 'work']
 
 /** Their emails, the primary one marked, and their numbers, each with a label. */
@@ -126,6 +161,34 @@ function ListsEditor({ emails, setEmails, primary, setPrimary, phones, setPhones
   )
 }
 
+/** Their websites, or their social links: paste an address, and what it is shows beside it. */
+function LinksEditor({ what, hint, add, examples, links, setLinks }: {
+  what: string; hint: string; add: string; examples: string[]; links: string[]; setLinks: (l: string[]) => void
+}) {
+  return (
+    <fieldset className="text-xs text-gray-600 sm:col-span-2">
+      <legend className="mb-0.5">{what} <span className="text-gray-400">({hint})</span></legend>
+      <div className="space-y-1">
+        {links.map((l, i) => {
+          const url = normalizeLink(l)
+          return (
+            <div key={i} className="flex items-center gap-1.5">
+              <input value={l} onChange={(ev) => setLinks(links.map((x, j) => (j === i ? ev.target.value : x)))} className={input}
+                placeholder={examples[i % examples.length]} aria-label="Link" />
+              <span className={`w-24 shrink-0 truncate ${url || !l.trim() ? 'text-gray-500' : 'text-red-700'}`}>
+                {!l.trim() ? '' : url ? describeLink(url).name : 'not an address'}
+              </span>
+              <button type="button" className="px-1 text-gray-400 hover:text-red-700" title="Remove this link"
+                onClick={() => setLinks(links.filter((_, j) => j !== i))}>×</button>
+            </div>
+          )
+        })}
+      </div>
+      <button type="button" className="mt-1 text-[11px] text-sky-800 hover:underline" onClick={() => setLinks([...links, ''])}>{add}</button>
+    </fieldset>
+  )
+}
+
 function Section({ title, children, action }: { title: string; children: React.ReactNode; action?: React.ReactNode }) {
   return (
     <section className="border-t border-gray-100 pt-3">
@@ -153,11 +216,44 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
   const [emails, setEmails] = useState<string[]>([])
   const [primary, setPrimary] = useState(0)
   const [phones, setPhones] = useState<ContactPhone[]>([])
+  const [links, setLinks] = useState<string[]>([])
+  const [sites, setSites] = useState<string[]>([])
   const photoInput = useRef<HTMLInputElement>(null)
+  const takePicture = async (data: DataTransfer) => {
+    try {
+      const file = await pictureIn(data)
+      if (!file) return false
+      if (c.photo && !window.confirm(`Replace ${c.name}'s picture with this one?`)) return true
+      await run(() => uploadPhoto(c.id, file), 'Picture saved')
+    } catch (e) { onFlash(e instanceof Error ? e.message : String(e)) }
+    return true
+  }
+  const takeRef = useRef(takePicture)
+  takeRef.current = takePicture
+  // Paste a picture anywhere on the page while a contact is open. In a field,
+  // words are pasted as words; a picture with no words still becomes theirs.
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const data = e.clipboardData
+      if (!data) return
+      const hasPicture = Array.from(data.items ?? []).some((i) => i.kind === 'file' && i.type.startsWith('image/')) || /<img[\s>]/i.test(data.getData('text/html'))
+      if (!hasPicture) return
+      if (isEditable(e.target) && data.getData('text/plain') !== '') return
+      e.preventDefault()
+      void takeRef.current(data)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [])
+
   const startEditing = () => {
     setEmails(c.emails.length ? c.emails : [''])
     setPrimary(0)
     setPhones(c.phones.length ? c.phones : [{ number: '', label: 'mobile' }])
+    const social = c.links.filter((l) => l.kind !== 'website').map((l) => l.url)
+    const own = c.links.filter((l) => l.kind === 'website').map((l) => l.url)
+    setLinks(social.length ? social : [''])
+    setSites(own.length ? own : [''])
     setEditing(true)
   }
 
@@ -181,8 +277,10 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
   return (
     <article className="space-y-3 rounded-xl border border-sky-200 bg-white p-4">
       <header className="flex items-start justify-between gap-3">
-        <button type="button" className="group relative shrink-0 rounded-full" title={c.photo ? 'Change their picture' : 'Add a picture'}
-          disabled={busy} onClick={() => photoInput.current?.click()}>
+        <button type="button" className="group relative shrink-0 rounded-full" title={`${c.photo ? 'Change their picture' : 'Add a picture'}: click, drop one here, or paste one`}
+          disabled={busy} onClick={() => photoInput.current?.click()}
+          onDragOver={(e) => { if (Array.from(e.dataTransfer.types).some((t) => t === 'Files' || t === 'text/html')) e.preventDefault() }}
+          onDrop={(e) => { e.preventDefault(); void takePicture(e.dataTransfer) }}>
           <Avatar c={c} className="h-16 w-16 text-2xl" />
           <span className="absolute inset-0 flex items-center justify-center rounded-full bg-black/40 text-[11px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
             {c.photo ? 'Change' : '+ Photo'}
@@ -198,7 +296,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
           <h2 className="text-lg font-semibold text-gray-900 break-words">{c.name}</h2>
           {(c.jobTitle || c.company) && <p className="text-sm text-gray-700 break-words">{workLine(c)}</p>}
           <p className="text-xs text-gray-500">
-            {[c.relation, ...c.tags.map((t) => `#${t}`)].filter(Boolean).join(' · ') || 'No relation set'}
+            {[c.relation, ageOf(c, today) !== null && `age ${ageOf(c, today)}`, ...c.tags.map((t) => `#${t}`)].filter(Boolean).join(' · ') || 'No relation set'}
           </p>
         </div>
         <span className="flex shrink-0 flex-wrap justify-end gap-3 text-xs">
@@ -216,7 +314,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
           const ok = await run(() => contactOp({
             op: 'update', id: c.id, contact: {
               name: f.get('name'), relation: f.get('relation'), jobTitle: f.get('jobTitle'), company: f.get('company'), bloodType: f.get('bloodType'), address: f.get('address'), about: f.get('about'),
-              emails: ordered, phones: phones.filter((p) => p.number.trim()),
+              emails: ordered, phones: phones.filter((p) => p.number.trim()), links: [...sites, ...links].filter((l) => l.trim()),
               tags: String(f.get('tags') ?? '').split(/[,\s]+/).filter(Boolean),
             },
           }), 'Saved')
@@ -234,6 +332,8 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
           </label>
           <span className="hidden sm:block" />
           <ListsEditor emails={emails} setEmails={setEmails} primary={primary} setPrimary={setPrimary} phones={phones} setPhones={setPhones} />
+          <LinksEditor what="Websites" hint="their own sites, blogs, shops" add="+ website" examples={['example.com']} links={sites} setLinks={setSites} />
+          <LinksEditor what="Social links" hint="LinkedIn, Instagram, Bluesky… paste the address" add="+ link" examples={LINK_EXAMPLES.map(([, e]) => e).slice(0, -1)} links={links} setLinks={setLinks} />
           <label className="text-xs text-gray-600 sm:col-span-2">Address<input name="address" defaultValue={c.address ?? ''} placeholder="Gøteborggata 1, Oslo" className={input} /></label>
           <label className="text-xs text-gray-600 sm:col-span-2">Tags<input name="tags" defaultValue={c.tags.join(', ')} placeholder="family, school" className={input} /></label>
           <label className="text-xs text-gray-600 sm:col-span-2">About<textarea name="about" defaultValue={c.about} rows={3} className={input} /></label>
@@ -251,7 +351,7 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
             }}>Delete contact</button>
           </div>
         </form>
-      ) : (c.phones.length > 0 || c.emails.length > 0 || c.address || c.bloodType || c.about) && (
+      ) : (c.phones.length > 0 || c.emails.length > 0 || c.links.length > 0 || c.address || c.bloodType || c.about) && (
         <div className="space-y-1 text-sm text-gray-700">
           {c.phones.length > 0 && (
             <ul className="flex flex-wrap gap-x-4 gap-y-0.5">
@@ -271,6 +371,29 @@ export default function ContactDetail({ contact: c, today, onChanged, onClose, o
                   <span aria-hidden className="mr-1 text-xs">✉</span>
                   <a className="text-sky-800 hover:underline" href={`mailto:${e}`}>{e}</a>
                   {i === 0 && c.emails.length > 1 && <span className="ml-1 rounded bg-sky-50 px-1 text-[10px] text-sky-800">primary</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          {c.links.some((l) => l.kind === 'website') && (
+            <ul className="flex flex-wrap gap-x-4 gap-y-0.5">
+              {c.links.filter((l) => l.kind === 'website').map((l) => (
+                <li key={l.url} className="min-w-0">
+                  <span aria-hidden className="mr-1 text-xs">🌐</span>
+                  <a className="break-all text-sky-800 hover:underline" href={l.url} target="_blank" rel="noopener noreferrer">{siteText(l.url)}</a>
+                </li>
+              ))}
+            </ul>
+          )}
+          {c.links.some((l) => l.kind !== 'website') && (
+            <ul className="flex flex-wrap gap-1.5 pt-0.5">
+              {c.links.filter((l) => l.kind !== 'website').map((l) => (
+                <li key={l.url}>
+                  <a href={l.url} target="_blank" rel="noopener noreferrer" title={l.url}
+                    className="inline-flex items-baseline gap-1 rounded-full border border-gray-200 px-2 py-0.5 text-xs hover:border-sky-300 hover:bg-sky-50">
+                    <span className="font-medium text-gray-800">{l.name}</span>
+                    {l.handle && <span className="text-gray-500">{l.handle}</span>}
+                  </a>
                 </li>
               ))}
             </ul>

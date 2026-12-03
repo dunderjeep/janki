@@ -48,7 +48,7 @@ type Outbox = { id: string; state: 'waiting' | 'sending' | 'sent' | 'failed' | '
 
 type Decision =
   | { kind: 'send'; target: string; title?: string; when?: string; archive?: boolean }
-  | { kind: 'reference'; place: string; someday?: string }
+  | { kind: 'reference'; place: string; someday?: string; status?: string }
   | { kind: 'archive' } | { kind: 'trash' } | { kind: 'keep' } | { kind: 'read' }
 
 const taskTitle = (subject: string) => subject.replace(/^\s*((re|fwd?|sv|vs|aw|tr)\s*:\s*)+/i, '').trim() || '(no subject)'
@@ -388,9 +388,12 @@ export function SectionPicker({ name, hotkey, places, m, disabled, busy, onFile 
   m: MessageView
   disabled: boolean
   busy: boolean
-  onFile: (place: string) => void
+  /** With a status only when it was changed from the place's own. */
+  onFile: (place: string, status?: string) => void
 }) {
   const [q, setQ] = useState('')
+  /** A status chosen for one place; any other place shows its own. */
+  const [chosen, setChosen] = useState({ for: '', to: '' })
   const [sel, setSel] = useState('')
   const [guessed, setGuessed] = useState(false)
   const [hi, setHi] = useState(0)
@@ -413,10 +416,13 @@ export function SectionPicker({ name, hotkey, places, m, disabled, busy, onFile 
   const words = fold(q).split(' ').filter(Boolean)
   const found = places.filter((p) => { const l = fold(p.label); return words.every((w) => l.includes(w)) }).slice(0, 8)
   const picked = places.find((p) => p.key === sel)
+  const status = chosen.for === sel && sel ? chosen.to : picked?.status ?? ''
+  const file = () => { if (sel && !disabled) onFile(sel, status && status !== picked?.status ? status : undefined) }
+  const moving = !!picked?.statuses && !!status && status !== picked.status
   const pick = (p: ReferencePlace) => { setSel(p.key); setGuessed(false); setQ(''); setOpen(false) }
   return (
     <form className="relative mt-2 flex flex-wrap items-center gap-1.5 border-t border-sky-100 pt-2" aria-label={`File with a ${name.toLowerCase()}`}
-      onSubmit={(e) => { e.preventDefault(); if (sel && !disabled) onFile(sel) }}>
+      onSubmit={(e) => { e.preventDefault(); file() }}>
       <span className="text-xs font-medium text-gray-700" title={`Keep the email with a ${name.toLowerCase()}, and archive it`}>{name}</span>
       {picked && (
         <span className="flex max-w-[22rem] items-center gap-1 rounded-full border border-sky-300 bg-white px-2 py-0.5 text-xs text-sky-900">
@@ -424,6 +430,13 @@ export function SectionPicker({ name, hotkey, places, m, disabled, busy, onFile 
           {guessed && <span className="shrink-0 text-gray-400">(from the sender)</span>}
           <button type="button" className="text-gray-400 hover:text-red-700" aria-label="Clear" onClick={() => { setSel(''); box.current?.focus() }}>×</button>
         </span>
+      )}
+      {picked?.statuses && (
+        <select aria-label="Status" value={status} onChange={(e) => setChosen({ for: sel, to: e.target.value })}
+          title={`Move the ${name.toLowerCase()} to another status as it is filed`}
+          className={`rounded-lg border px-2 py-1 text-xs ${moving ? 'border-sky-600 bg-white font-medium text-sky-900' : 'border-gray-200 bg-white text-gray-600'}`}>
+          {picked.statuses.map((s) => <option key={s.key} value={s.key}>{s.key === picked.status ? `${s.label} (now)` : `→ ${s.label}`}</option>)}
+        </select>
       )}
       <input ref={box} aria-label={`Search ${name.toLowerCase()}s`} value={q} autoComplete="off"
         placeholder={picked ? 'or search another…' : `Search ${places.length} ${name.toLowerCase()}s… (${hotkey})`}
@@ -435,10 +448,10 @@ export function SectionPicker({ name, hotkey, places, m, disabled, busy, onFile 
           if (e.key === 'ArrowUp') { e.preventDefault(); setHi((h) => Math.max(h - 1, 0)) }
           if (e.key === 'Escape') { setOpen(false); box.current?.blur() }
           // Here, not on the form: Enter does not submit a form whose button is disabled (nothing picked yet).
-          if (e.key === 'Enter') { e.preventDefault(); if (open && q && found[hi]) pick(found[hi]); else if (sel && !disabled) onFile(sel) }
+          if (e.key === 'Enter') { e.preventDefault(); if (open && q && found[hi]) pick(found[hi]); else file() }
         }}
         className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-2.5 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-sky-500" />
-      <button className={btn} disabled={disabled || !sel} title={`Keep it with the ${name.toLowerCase()}, and archive the email`}>{busy ? '…' : `File with ${name.toLowerCase()}`}</button>
+      <button className={btn} disabled={disabled || !sel} title={`Keep it with the ${name.toLowerCase()}, and archive the email`}>{busy ? '…' : moving ? `File, now ${picked!.statuses!.find((x) => x.key === status)?.label ?? status}` : `File with ${name.toLowerCase()}`}</button>
       {open && (q || !picked) && (
         <ul role="listbox" className="absolute left-10 right-0 top-full z-20 mt-1 max-h-72 overflow-auto rounded-lg border border-gray-200 bg-white py-1 text-sm shadow-lg">
           {found.length === 0 && <li className="px-3 py-1.5 text-gray-500">No {name.toLowerCase()} matches “{q}”</li>}
@@ -526,7 +539,7 @@ function ProcessBar({ m, targets, places, reading, onDecide }: {
       {sections.map((name) => (
         <SectionPicker key={name} name={name} hotkey={hotkeyFor(name)} m={m} places={places.filter((p) => p.section === name)}
           disabled={busy !== ''} busy={busy === `section:${name}`}
-          onFile={(p) => void run(`section:${name}`, { kind: 'reference', place: p })} />
+          onFile={(p, status) => void run(`section:${name}`, { kind: 'reference', place: p, status })} />
       ))}
       {refPlaces.length > 0 && (
         <form className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-sky-100 pt-2" aria-label="File as reference"

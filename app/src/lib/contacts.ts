@@ -9,6 +9,7 @@
  *   :JOB_TITLE: …
  *   :COMPANY:  …            where they work (vCard's ORG)
  *   :BLOOD_TYPE: O+
+ *   :LINKS:    https://linkedin.com/in/… https://bsky.app/profile/…   what each is, read from its address
  *   :PHONE:    +47 900 00 000 (mobile); 22 33 44 55 (work)   numbers split by ";", a label in brackets
  *   :EMAIL:    sam@school.no sam@gmail.com                   split by spaces, the primary first (as org-contacts)
  *   :PHOTO:    bafkrei…     their picture: a blob in the notes' store, by content ID
@@ -42,6 +43,7 @@ import {
   timestampText, updateNoteAt, NOTE, type CalEntry, type Heading, type NoteRecord, type Timestamp,
 } from 'notes/server'
 import { ChainError } from './chains/errors'
+import { linksOf, normalizeLink, type ContactLink } from './contactLinks'
 
 export const CONTACTS_NOTE = process.env.NOTES_CONTACTS ?? 'contacts.org'
 
@@ -87,6 +89,8 @@ export type Contact = {
   jobTitle: string | null
   company: string | null
   bloodType: string | null
+  /** Their profiles and sites: LinkedIn, Instagram, Bluesky, a website… */
+  links: ContactLink[]
   /** Their picture's content ID (served by /api/gtd/blob/<cid>), or null. */
   photo: string | null
   /** The first number. */
@@ -221,6 +225,7 @@ function readContact(note: NoteRecord, start: number, end: number, entries: CalE
     jobTitle: getProperty(h, 'JOB_TITLE'),
     company: getProperty(h, 'COMPANY'),
     bloodType: getProperty(h, 'BLOOD_TYPE'),
+    links: linksOf(getProperty(h, 'LINKS')),
     photo: CID.test(getProperty(h, 'PHOTO') ?? '') ? getProperty(h, 'PHOTO') : null,
     phone: phones[0]?.number ?? null,
     phones,
@@ -281,7 +286,7 @@ function locateItem(note: NoteRecord, contactId: string, itemId: string): number
 }
 
 export type ContactInput = {
-  name?: unknown; relation?: unknown; jobTitle?: unknown; company?: unknown; bloodType?: unknown; address?: unknown; tags?: unknown; about?: unknown
+  name?: unknown; relation?: unknown; jobTitle?: unknown; company?: unknown; bloodType?: unknown; links?: unknown; address?: unknown; tags?: unknown; about?: unknown
   /** One number, or all of them as [{ number, label }] (the first shown first). */
   phone?: unknown; phones?: unknown
   /** One address, or all of them, the primary first. */
@@ -315,6 +320,14 @@ function applyFields(h: Heading, c: ContactInput) {
     const b = text(c.bloodType, 4, 'blood type').toUpperCase().replace('−', '-')
     if (b && !(BLOOD_TYPES as readonly string[]).includes(b)) throw new ChainError('A blood type is like O+ or AB-')
     setProperty(h, 'BLOOD_TYPE', b || null)
+  }
+  if (c.links !== undefined) {
+    const list = (Array.isArray(c.links) ? c.links : []).slice(0, 20).map((l) => String(l ?? '').trim()).filter(Boolean).map((l) => {
+      const url = normalizeLink(l.slice(0, 500))
+      if (!url) throw new ChainError(`${l.slice(0, 60)} is not a web address`)
+      return url
+    })
+    setProperty(h, 'LINKS', [...new Set(list)].join(' ') || null)
   }
   if (c.phones !== undefined) setProperty(h, 'PHONE', phonesText(c.phones) || null)
   else if (c.phone !== undefined) setProperty(h, 'PHONE', phonesText([c.phone]) || null)
