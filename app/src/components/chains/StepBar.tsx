@@ -126,7 +126,7 @@ export function StepBar({ a, index, fronts, domainTitles, onRename, onChanged, o
       {mode === 'link' && index && (
         <Picker
           options={linkOptions(index, new Set([id, ...a.links, ...a.waits]), domainTitles ?? {})}
-          placeholder="Link it to… (any step, project or front, in any domain)"
+          placeholder="Link it to… (any step or project, Life or Money)"
           onClose={() => setMode(null)}
           footer={
             <label className="mt-1 flex items-center gap-1.5 text-xs text-gray-600">

@@ -1,0 +1,37 @@
+{
+  "name": "reading",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "A reading list: documents to read (PDF, HTML, Markdown, text, or an email sent from Mail), read in a quiet reader that remembers where you got to.",
+  "type": "module",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./books-api": "./src/books/api.ts",
+    "./books-ui": "./src/books/ui/index.ts",
+    "./server": "./src/server.ts",
+    "./watch-api": "./src/watch/api.ts",
+    "./watch-ui": "./src/watch/ui/index.ts",
+    "./ui": "./src/ui/index.ts"
+  },
+  "dependencies": {
+    "@janki/app-kit": "*",
+    "dompurify": "3.3.3",
+    "drizzle-orm": "^0.45.1",
+    "marked": "^18.1.3",
+    "nanoid": "^5.1.6"
+  },
+  "peerDependencies": {
+    "next": ">=15",
+    "react": ">=19",
+    "react-dom": ">=19"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "typescript": "^5"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

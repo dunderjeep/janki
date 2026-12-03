@@ -4,9 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { renderPage } from '../lib/render'
-import { PLACEHOLDER, type Doc, type DocStyle, type DraftNotes, type Revision } from '../lib/types'
+import { PLACEHOLDER, STATUSES, STATUS_LABEL, type Doc, type DocJob, type DocStyle, type DraftNotes, type Revision, type Status } from '../lib/types'
 import type { ChatMessage } from '../lib/chat'
-import { api, message, secondaryClass, shortDate } from './ui'
+import { api, message, secondaryClass, shortDate, STATUS_PILL } from './ui'
 import DocChat from './DocChat'
 
 const MarkdownEditor = dynamic(() => import('./MarkdownEditor'), { ssr: false })
@@ -34,6 +34,70 @@ function NoteList({ title, items, tone = 'text-gray-700', onAnswer }: {
         ))}
       </ul>
     </div>
+  )
+}
+
+/**
+ * The job (or jobs) this document is attached to: back to it in the tracker,
+ * its ad, and its status, so the round trip ends here once the copy is sent.
+ */
+function JobBar({ jobs, beforeChange }: { jobs: DocJob[]; beforeChange: () => Promise<void> }) {
+  const [shown, setShown] = useState(jobs)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  if (shown.length === 0) return null
+
+  const setStatus = async (job: DocJob, status: Status) => {
+    setBusy(job.id)
+    setError(null)
+    try {
+      // Saved first: moving to Applied keeps a copy of what is in the editor now.
+      await beforeChange()
+      await api(`/api/joblowski/applications/${job.id}`, 'PATCH', { status })
+      setShown((all) => all.map((j) => (j.id === job.id ? { ...j, status } : j)))
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section className="mb-3 rounded-lg border border-gray-200 px-3 py-2 text-sm">
+      <ul className="space-y-1.5">
+        {shown.map((job) => (
+          <li key={job.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="text-gray-500">For</span>
+            <Link href={`/joblowski?tab=tracker&job=${job.id}`} className="font-medium text-gray-900 hover:text-sky-800 hover:underline break-words">
+              {job.role} at {job.company}
+            </Link>
+            <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_PILL[job.status]}`}>{STATUS_LABEL[job.status]}</span>
+            {job.status === 'saved' && (
+              <button className="rounded-lg bg-sky-700 px-3 py-1 text-xs font-medium text-white hover:bg-sky-800 disabled:opacity-50" disabled={busy !== null} onClick={() => setStatus(job, 'applied')}>
+                {busy === job.id ? 'Saving…' : 'Mark applied'}
+              </button>
+            )}
+            <label className="text-xs text-gray-600">
+              <span className="sr-only">Status</span>
+              <select
+                className="rounded border border-gray-200 bg-white px-1 py-0.5 text-xs"
+                value={job.status}
+                disabled={busy !== null}
+                onChange={(e) => setStatus(job, e.target.value as Status)}
+              >
+                {/* Parking asks for a date, which the tracker does. */}
+                {STATUSES.filter((s) => s !== 'parked' || job.status === 'parked').map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+              </select>
+            </label>
+            <span className="ml-auto flex gap-3">
+              {job.url && <a className="text-sky-800 hover:underline" href={job.url} target="_blank" rel="noreferrer">Ad ↗</a>}
+              <Link className="text-sky-800 hover:underline" href={`/joblowski?tab=tracker&job=${job.id}`}>Open job</Link>
+            </span>
+          </li>
+        ))}
+      </ul>
+      {error && <p className="mt-1 text-xs text-red-700">{error}</p>}
+    </section>
   )
 }
 
@@ -188,9 +252,15 @@ export default function DocEditor({ initial }: { initial: Doc }) {
   return (
     <div className="max-w-[1500px] mx-auto px-4 sm:px-6 py-4">
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <Link href={`/joblowski?tab=${initial.kind === 'resume' ? 'resumes' : 'letters'}`} className="text-sm text-sky-800 hover:underline">
-          ← {initial.kind === 'resume' ? 'Résumés' : 'Cover letters'}
-        </Link>
+        {initial.jobs.length === 1 ? (
+          <Link href={`/joblowski?tab=tracker&job=${initial.jobs[0].id}`} className="text-sm text-sky-800 hover:underline" title="Back to this job in the tracker">
+            ← Tracker
+          </Link>
+        ) : (
+          <Link href={`/joblowski?tab=${initial.kind === 'resume' ? 'resumes' : 'letters'}`} className="text-sm text-sky-800 hover:underline">
+            ← {initial.kind === 'resume' ? 'Résumés' : 'Cover letters'}
+          </Link>
+        )}
         <input
           aria-label="Name"
           value={name}
@@ -217,6 +287,7 @@ export default function DocEditor({ initial }: { initial: Doc }) {
         </p>
       )}
 
+      <JobBar jobs={initial.jobs} beforeChange={flush} />
       {notes && <DraftReview notes={notes} originalId={initial.derivedFrom} onAnswer={answer} />}
       <DocChat docId={initial.id} prefill={prefill} previewing={preview?.id ?? null} onPreview={setPreview} onApply={applyRevision} />
 

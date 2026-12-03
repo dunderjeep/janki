@@ -21,6 +21,7 @@ import {
 } from '@/db/schema/auth'
 import { authConfig } from './auth.config'
 import { resolveBlueskyPds, authenticateBluesky } from '@/lib/bluesky'
+import { maySignIn } from '@/lib/authAllow'
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
@@ -49,6 +50,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
           const atSession = await authenticateBluesky(handle, appPassword)
           if (!atSession) return null
           const { did } = atSession
+          // Locked down (AUTH_ALLOW): refuse before any row is written.
+          if (!maySignIn('bluesky', did)) return null
 
           // Look up an existing account row for this Bluesky DID.
           // This handles both standalone Bluesky accounts and accounts that have
@@ -91,6 +94,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       },
     }),
   ],
+  callbacks: {
+    ...authConfig.callbacks,
+    // Runs before the adapter creates a user or links an account, so a refused
+    // Google account leaves nothing behind. Bluesky is checked in authorize().
+    signIn({ account }) {
+      if (!account || account.provider === 'bluesky') return true
+      return maySignIn(account.provider, account.providerAccountId)
+    },
+  },
   adapter: DrizzleAdapter(db, {
     usersTable: authUsers,
     accountsTable: authAccounts,

@@ -1,7 +1,8 @@
 /**
  * Joblowski's to-dos as next actions of the job search front: apply to a saved
  * job, prepare for an interview, answer an offer. They come from the tracker
- * itself, so they clear when the job's status moves on there, or it is parked.
+ * itself, so they clear when the job's status moves on there, or it is parked,
+ * or while it waits on something (the interview, their answer).
  */
 import { sql } from 'drizzle-orm'
 import { db } from '@/db'
@@ -22,6 +23,7 @@ export async function joblowskiActions(uid: string, domain: DomainInfo, front: C
     select id, company, role, status, due_date::text
       from joblowski.applications
      where owner_uid = ${uid} and status in ('saved', 'interview', 'offer')
+       and waiting_on is null
      order by case status when 'offer' then 0 when 'interview' then 1 else 2 end,
               due_date nulls last, updated_at desc`)
   return rows.map((a) => ({

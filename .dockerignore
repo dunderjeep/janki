@@ -1,0 +1,23 @@
+# Never built into the image. (FINN is built in since 2026-11-29: personal use
+# on the private Railway project, behind sign-in and FINN_OWNER; see .railwayignore.)
+private/
+docs/resume.pdf
+docs/application_text.txt
+docs/JobAdvertisement_*.pdf
+# the root books/ folder only (not reading/src/books)
+/books/
+images/
+assets/
+temp/
+*.epub
+How to Prove It*
+*.session.sql
+.env
+.env.local
+.env.*.local
+**/.env.local
+.claude/
+node_modules/
+**/node_modules/
+**/.next*/
+.git/

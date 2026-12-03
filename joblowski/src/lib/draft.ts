@@ -9,6 +9,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import { fetchPublicPage } from './fetchPage'
 import { plainText } from './sources'
 import { JoblowskiError } from './errors'
+import { joblowskiHost } from '../host'
 import type { DocKind, DraftNotes } from './types'
 
 let anthropic: Anthropic | null = null
@@ -145,6 +146,8 @@ const factsBlock = (facts: string[]) =>
 
 /** One structured call to Claude, with refusals and failures turned into messages for the page. */
 export async function askClaude<T>(system: string, schema: object, content: string, what: string): Promise<T> {
+  const hostAsk = joblowskiHost().askClaude
+  if (hostAsk) return (await hostAsk({ model: MODEL, system, schema, content, what })) as T
   const params = {
     model: MODEL,
     max_tokens: 16_000,

@@ -8,6 +8,7 @@
 import Link from 'next/link'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { imageSrc, type PinView } from '@/lib/porcupin/types'
+import SketchPicker, { pinFromSketch } from '../sketch/SketchPicker'
 import type { AttachmentView } from '@/lib/scatterbrain/types'
 import { api, jsonBody, readTransfer, uploadFile, uploadUrl, type UploadResult } from '../porcupin/intake'
 import Field from './Field'
@@ -59,6 +60,7 @@ export function ImageDrop({ target, actions, prompt = 'Drop or paste images here
   const [over, setOver] = useState(false)
   const [busy, setBusy] = useState(0)
   const [picking, setPicking] = useState(false)
+  const [sketching, setSketching] = useState(false)
   const input = useRef<HTMLInputElement>(null)
 
   const attach = (pinId: string) => api('/api/scatterbrain/attachments', jsonBody('POST', { ...target, pinId }))
@@ -106,6 +108,21 @@ export function ImageDrop({ target, actions, prompt = 'Drop or paste images here
     }
   }
 
+  // The sketch becomes a Porcupin pin (kept in step with the drawing), then hangs here like any image.
+  const pickSketch = async (drawingId: string) => {
+    setSketching(false)
+    setBusy((n) => n + 1)
+    try {
+      const pin = await pinFromSketch(drawingId, null)
+      await attach(pin.id)
+      await actions.refresh()
+    } catch (err) {
+      actions.note((err as Error).message)
+    } finally {
+      setBusy((n) => n - 1)
+    }
+  }
+
   return (
     <div>
       <div
@@ -121,6 +138,7 @@ export function ImageDrop({ target, actions, prompt = 'Drop or paste images here
         <div className="mt-1.5 flex justify-center gap-2">
           <button onClick={() => input.current?.click()} className="rounded border border-gray-200 bg-white px-2 py-0.5 text-gray-700 hover:border-purple-300">Choose file</button>
           <button onClick={() => setPicking(true)} className="rounded border border-gray-200 bg-white px-2 py-0.5 text-gray-700 hover:border-purple-300">From Porcupin</button>
+          <button onClick={() => setSketching(true)} className="rounded border border-gray-200 bg-white px-2 py-0.5 text-gray-700 hover:border-purple-300">From Sketch</button>
         </div>
         <input
           ref={input}
@@ -136,6 +154,7 @@ export function ImageDrop({ target, actions, prompt = 'Drop or paste images here
         />
       </div>
       {picking && <PinPicker onPick={pick} onClose={() => setPicking(false)} />}
+      {sketching && <SketchPicker onPick={pickSketch} onClose={() => setSketching(false)} />}
     </div>
   )
 }
@@ -158,7 +177,7 @@ export function AttachmentList({ attachments, actions, extra }: {
             <img src={imageSrc(a.pinId, 'thumb')} alt={a.caption || a.title || a.filename} loading="lazy" className="max-h-56 w-full rounded object-contain" />
           </Link>
           <div className="mt-1 truncate text-xs font-medium text-gray-700">{a.title ?? a.filename}</div>
-          {a.sourceUrl && <a href={a.sourceUrl} target="_blank" rel="noreferrer" className="block truncate text-[11px] text-purple-700 hover:underline">{a.sourceUrl}</a>}
+          {a.sourceUrl && <a href={a.sourceUrl} target="_blank" rel="noreferrer" className="block truncate text-[11px] text-purple-700 hover:underline">{a.sourceUrl.startsWith('/sketch/') ? 'Edit in Sketch ✎' : a.sourceUrl}</a>}
           <Field
             key={a.id}
             label="Caption"

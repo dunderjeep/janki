@@ -20,6 +20,17 @@ const eslintConfig = [
       "next-env.d.ts",
     ],
   },
+  {
+    // The websites janki serves (lib/sites/web) are JSX rendered straight to an
+    // HTML string by their own runtime, not React and not Next pages: keys mean
+    // nothing there, and <img> and the font link are the site's own HTML.
+    files: ["src/lib/sites/web/**/*.tsx"],
+    rules: {
+      "react/jsx-key": "off",
+      "@next/next/no-img-element": "off",
+      "@next/next/no-page-custom-font": "off",
+    },
+  },
 ];
 
 export default eslintConfig;

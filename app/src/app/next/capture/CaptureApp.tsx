@@ -19,7 +19,7 @@ export default function CaptureApp() {
         <h1 className="text-xl font-semibold text-gray-900">Capture</h1>
         <Link href="/next" className="text-sm text-sky-800 hover:underline">Next →</Link>
       </div>
-      <CaptureBox big autoFocus onCaptured={(t) => { setLast((l) => [t, ...l].slice(0, 5)); void inbox.reload() }} />
+      <CaptureBox big autoFocus onCaptured={(t, where) => { setLast((l) => [where === 'thinki' ? `${t} (to THINKi)` : t, ...l].slice(0, 5)); void inbox.reload() }} />
       {last.length > 0 && (
         <p className="mt-3 rounded-lg bg-green-50 px-3 py-2 text-sm text-green-900" role="status">Captured: {last[0]}</p>
       )}

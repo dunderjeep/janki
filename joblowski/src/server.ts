@@ -2,10 +2,11 @@
  * Joblowski's server side, for a host app: set the host, load a page's data,
  * start the alert timer. The HTTP API is in 'joblowski/api'.
  */
-export { setJoblowskiHost, joblowskiHost, type JoblowskiHost, type JoblowskiDb } from './host'
+export { setJoblowskiHost, joblowskiHost, type JoblowskiHost, type JoblowskiDb, type ClaudeRequest, type CalendarEvent } from './host'
 export { startAlertTimer } from './lib/scheduler'
-export { getDocument, JoblowskiError, listApplications, listBoards, listDocuments, wakeParked } from './lib/store'
-export { listSaved, newHits, unseenCount } from './lib/search'
+export { countExpiredListings, retentionDays, sweepListings } from './lib/retention'
+export { fileDocument, fileEmail, getDocument, jobsToFileTo, JoblowskiError, listApplications, listBoards, listDocuments, wakeParked } from './lib/store'
+export { listSaved, newHits, receiveAlert, unseenCount, type ReceivedListing } from './lib/search'
 
 import { listSaved, newHits } from './lib/search'
 import { listApplications, listBoards, listDocuments } from './lib/store'

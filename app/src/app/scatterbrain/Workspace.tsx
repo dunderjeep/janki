@@ -8,10 +8,11 @@ import { isContainer, KIND_LABEL, type ItemKind, type ItemView, type WorkBundle 
 import { api, jsonBody } from '../porcupin/intake'
 import Binder from './Binder'
 import Characters from './Characters'
-import EditorPane from './EditorPane'
+import EditorPane, { type Flush } from './EditorPane'
 import Inspector from './Inspector'
 import OrgPalette from './OrgPalette'
 import Pegboard from './Pegboard'
+import PublishWriting from './PublishWriting'
 import Targets from './Targets'
 
 type View = 'write' | 'pegboard' | 'characters'
@@ -57,6 +58,8 @@ export default function Workspace({ initial }: { initial: WorkBundle }) {
   const [palette, setPalette] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
   const [editorVersion, setEditorVersion] = useState(0)
+  const flushRef = useRef<Flush | null>(null)
+  const flush = useCallback(async () => (flushRef.current ? flushRef.current() : true), [])
 
   const note = useCallback((text: string) => setMessage(text), [])
   useEffect(() => {
@@ -274,6 +277,8 @@ export default function Workspace({ initial }: { initial: WorkBundle }) {
               item={selected}
               words={selectedWords}
               actions={actions}
+              flushRef={flushRef}
+              tools={<PublishWriting key={selected.id} item={selected} flush={flush} />}
             />
           ) : (
             <div className="flex h-full items-center justify-center p-8 text-sm text-gray-500">

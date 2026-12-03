@@ -57,10 +57,12 @@ function Canvas() {
   const peekIn = useRef<ReturnType<typeof setTimeout> | null>(null)
   const peekOut = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // ?focus=<org-id> opens the canvas on one note, for links from elsewhere in janki.
-  const focusId = useMemo(() => {
-    if (typeof window === 'undefined') return null
-    return new URLSearchParams(window.location.search).get('focus')
+  // ?focus=<org-id> opens the canvas on one note, for links from elsewhere in janki;
+  // ?file=<path> does the same for an org `file:` link, by the file's own note.
+  const focusParams = useMemo(() => {
+    if (typeof window === 'undefined') return { id: null, file: null }
+    const q = new URLSearchParams(window.location.search)
+    return { id: q.get('focus'), file: q.get('file') }
   }, [])
   const centred = useRef(false)
 
@@ -420,6 +422,9 @@ function Canvas() {
   }, [data])
 
   const titles = useMemo(() => new Map((data?.nodes ?? []).map(n => [n.id, n.title])), [data])
+  const fileNode = useCallback((path: string) =>
+    data?.nodes.find(n => n.file === path && n.level === 0)?.id ?? null, [data])
+  const focusId = focusParams.id ?? (focusParams.file ? fileNode(focusParams.file) : null)
 
   // Double-click opens the note's card and centres it: the gesture you want most often.
   const onNodeDoubleClick = useCallback((_: React.MouseEvent, node: RFNode) => {
@@ -652,6 +657,7 @@ function Canvas() {
             ringLabel={ringStyle(selected.ring).label}
             ringColor={ringStyle(selected.ring).dot}
             known={id => titles.has(id)}
+            fileNode={fileNode}
             onFollow={id => focusNode(id, { center: true })}
             onClose={() => setSelected(null)}
             onSaved={reload}

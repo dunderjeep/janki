@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
-import { Geist, Geist_Mono } from 'next/font/google'
+import { Geist, Geist_Mono, Michroma, VT323 } from 'next/font/google'
 import Link from 'next/link'
 import Logo from '@/components/Logo'
 import { JoblowskiNavIcon } from 'joblowski/ui'
@@ -11,10 +11,16 @@ import Providers from '@/components/Providers'
 import UserMenu from '@/components/UserMenu'
 import { type DailyActivity } from '@/components/DailyDot'
 import NavBar from '@/components/NavBar'
+import ThemeSync from '@/components/ThemeSync'
+import { THEME_SCRIPT } from '@/themes/list'
 import './globals.css'
 
 const geistSans = Geist({ variable: '--font-geist-sans', subsets: ['latin'] })
 const geistMono = Geist_Mono({ variable: '--font-geist-mono', subsets: ['latin'] })
+// The terminal themes' face. Not preloaded: only fetched when a terminal theme uses it.
+const vt323 = VT323({ variable: '--font-vt323', weight: '400', subsets: ['latin'], preload: false })
+// The Cassette wordmark's wide 80s face, the same way.
+const michroma = Michroma({ variable: '--font-michroma', weight: '400', subsets: ['latin'], preload: false })
 
 export const metadata: Metadata = {
   title: { template: '%s | Janki', default: 'Janki' },
@@ -111,6 +117,14 @@ const NAV_LINKS: { href: string; label: string; icon: ReactNode; daily?: DailyAc
     </Ico>,
   },
   {
+    href: '/sketch', label: 'Sketch',
+    icon: <Ico>
+      {/* a pencil drawing a squiggle */}
+      <path d="M3 20c2-3 4 1 6-2s3-1 4-2" />
+      <path d="M14.5 4.5l5 5L11 18l-4 1 1-4z" />
+    </Ico>,
+  },
+  {
     href: '/scatterbrain', label: 'Scatterbrain',
     icon: <Ico>
       {/* an open manuscript with loose pages */}
@@ -142,6 +156,56 @@ const NAV_LINKS: { href: string; label: string; icon: ReactNode; daily?: DailyAc
     </Ico>,
   },
   {
+    href: '/reading', label: 'Reading', counted: true,
+    icon: <Ico>
+      {/* an open book with a ribbon marking the place */}
+      <path d="M3 5.5C5.5 4.5 9 4.5 12 6.5c3-2 6.5-2 9-1V19c-2.5-1-6-1-9 1-3-2-6.5-2-9-1z" />
+      <line x1="12" y1="6.5" x2="12" y2="20" />
+      <path d="M16 5.2V11l1.5-1.2L19 11V5.4" />
+    </Ico>,
+  },
+  {
+    href: '/reading/books', label: 'Dude Reads',
+    icon: <Ico>
+      {/* three books standing on a shelf, the last leaning */}
+      <rect x="4" y="5" width="4" height="14" rx="0.5" />
+      <rect x="9" y="7" width="3.5" height="12" rx="0.5" />
+      <path d="M14.2 8.2l3.3-0.9 3 11.1-3.3 0.9z" />
+      <line x1="3" y1="20" x2="21" y2="20" />
+    </Ico>,
+  },
+  {
+    href: '/watching', label: 'Dude Watches',
+    icon: <Ico>
+      {/* a television on its stand, two antennae */}
+      <rect x="3" y="7" width="18" height="12" rx="1.5" />
+      <path d="M9 3.5l3 3.5 3-3.5" />
+      <line x1="8" y1="21" x2="16" y2="21" />
+    </Ico>,
+  },
+  {
+    href: '/wishlist', label: 'Wishlist',
+    icon: <Ico>
+      {/* a gift box with its bow */}
+      <rect x="4" y="10" width="16" height="10" rx="1" />
+      <rect x="3" y="7" width="18" height="3" rx="0.5" />
+      <line x1="12" y1="7" x2="12" y2="20" />
+      <path d="M12 7C10.5 4 7.5 4 7.5 5.8S10 7 12 7z" />
+      <path d="M12 7c1.5-3 4.5-3 4.5-1.2S14 7 12 7z" />
+    </Ico>,
+  },
+  {
+    href: '/sheets', label: 'Sheets',
+    icon: <Ico>
+      {/* a grid with a header row and a header column */}
+      <rect x="3.5" y="4.5" width="17" height="15" rx="1.5" />
+      <line x1="3.5" y1="9" x2="20.5" y2="9" />
+      <line x1="3.5" y1="14" x2="20.5" y2="14" />
+      <line x1="9" y1="4.5" x2="9" y2="19.5" />
+      <line x1="14.75" y1="9" x2="14.75" y2="19.5" />
+    </Ico>,
+  },
+  {
     href: '/daily', label: 'Daily',
     icon: <Ico>
       {/* a page with today's lines on it */}
@@ -149,6 +213,18 @@ const NAV_LINKS: { href: string; label: string; icon: ReactNode; daily?: DailyAc
       <line x1="9" y1="10" x2="15" y2="10" />
       <line x1="9" y1="14" x2="15" y2="14" />
       <line x1="9" y1="18" x2="13" y2="18" />
+    </Ico>,
+  },
+  {
+    href: '/org', label: 'Org',
+    icon: <Ico>
+      {/* an outline: headings and their children, indented */}
+      <path d="M4 5h.01M4 12h.01M4 19h.01" strokeWidth="3" strokeLinecap="round" />
+      <line x1="8" y1="5" x2="20" y2="5" />
+      <line x1="11" y1="8.5" x2="20" y2="8.5" />
+      <line x1="8" y1="12" x2="20" y2="12" />
+      <line x1="11" y1="15.5" x2="18" y2="15.5" />
+      <line x1="8" y1="19" x2="16" y2="19" />
     </Ico>,
   },
   {
@@ -160,6 +236,15 @@ const NAV_LINKS: { href: string; label: string; icon: ReactNode; daily?: DailyAc
       <circle cx="19" cy="12" r="2.5" />
       <line x1="7.5" y1="12" x2="9.5" y2="12" />
       <line x1="14.5" y1="12" x2="16.5" y2="12" />
+    </Ico>,
+  },
+  {
+    href: '/thinki', label: 'THINKi',
+    icon: <Ico>
+      {/* the TLC steps: a thought going down the stairs, out at the bottom */}
+      <path d="M3 4h5v5h5v5h5v5" />
+      <circle cx="5.5" cy="6.5" r="1" fill="currentColor" />
+      <path d="M18 19h3" />
     </Ico>,
   },
   {
@@ -226,6 +311,22 @@ const NAV_LINKS: { href: string; label: string; icon: ReactNode; daily?: DailyAc
     </Ico>,
   },
   {
+    href: '/cyber', label: 'Cyber',
+    icon: <Ico>
+      {/* a shield with a tick */}
+      <path d="M12 2l8 3v6c0 5-3.5 9-8 11-4.5-2-8-6-8-11V5z" />
+      <path d="M8.5 12l2.5 2.5 4.5-5" />
+    </Ico>,
+  },
+  {
+    href: '/gopher', label: 'Gopher',
+    icon: <Ico>
+      {/* an inbox tray: cases waiting for a decision */}
+      <path d="M3 13l2.5-8h13L21 13" />
+      <path d="M3 13v6h18v-6h-5l-1.5 2.5h-5L8 13z" />
+    </Ico>,
+  },
+  {
     href: '/osi', label: 'OSI / CCNA',
     icon: <Ico>
       {/* layered stack */}
@@ -259,9 +360,14 @@ const NAV_LINKS: { href: string; label: string; icon: ReactNode; daily?: DailyAc
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable}`}>
+    // data-theme is set by the script before React arrives, so React is told not to mind.
+    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} ${vt323.variable} ${michroma.variable}`} suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="min-h-screen flex flex-col bg-white text-gray-900 antialiased">
         <Providers>
+        <ThemeSync />
 
         {/* ── Navigation ─────────────────────────────────────────────────── */}
         <header className="border-b border-gray-200 bg-white sticky top-0 z-40">

@@ -62,7 +62,9 @@ function parseWebUrl(raw: string, base?: URL): URL {
 
 type Response = { status: number; location?: string; contentType: string; body: Buffer }
 
-function request(url: URL): Promise<Response> {
+const ACCEPT = 'image/avif,image/webp,image/png,image/*,text/html;q=0.8,*/*;q=0.5'
+
+function request(url: URL, accept = ACCEPT): Promise<Response> {
   return new Promise((resolve, reject) => {
     const client = url.protocol === 'https:' ? https : http
     const req = client.request(
@@ -72,7 +74,7 @@ function request(url: URL): Promise<Response> {
         // Plenty of image hosts refuse a request with no browser-like headers.
         headers: {
           'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130 Safari/537.36',
-          Accept: 'image/avif,image/webp,image/png,image/*,text/html;q=0.8,*/*;q=0.5',
+          Accept: accept,
           Referer: `${url.origin}/`,
         },
       },
@@ -109,10 +111,10 @@ function request(url: URL): Promise<Response> {
   })
 }
 
-async function follow(start: URL): Promise<Response & { url: URL }> {
+async function follow(start: URL, accept?: string): Promise<Response & { url: URL }> {
   let url = start
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const res = await request(url)
+    const res = await request(url, accept)
     if (res.status < 300 || res.status >= 400) {
       if (res.status !== 200) throw new PorcupinError(`That site answered ${res.status}`, 502)
       return { ...res, url }
@@ -171,17 +173,17 @@ async function youtubeTitle(id: string): Promise<string | undefined> {
  * The image at a link. A link to a web page yields that page's preview image,
  * which is what dragging a link off an article or a product page means.
  */
-export async function fetchRemoteImage(raw: string): Promise<RemoteImage> {
+export async function fetchRemoteImage(raw: string, opts: { accept?: string } = {}): Promise<RemoteImage> {
   const video = youtubeId(raw)
   if (video) return fetchYoutubeThumbnail(video)
 
-  let res = await follow(parseWebUrl(raw))
+  let res = await follow(parseWebUrl(raw), opts.accept)
   let type = sniffImageType(res.body)
 
   if (!type && res.contentType.includes('html')) {
     const preview = pagePreviewImage(res.body.toString('utf8'))
     if (!preview) throw new PorcupinError('That page has no preview image. Try dragging the picture itself', 422)
-    res = await follow(parseWebUrl(preview, res.url))
+    res = await follow(parseWebUrl(preview, res.url), opts.accept)
     type = sniffImageType(res.body)
   }
   if (!type) throw new PorcupinError('That link is not a JPEG, PNG, GIF, WebP or AVIF image', 415)
@@ -192,4 +194,10 @@ export async function fetchRemoteImage(raw: string): Promise<RemoteImage> {
 export async function fetchPublicPage(raw: string): Promise<string> {
   const res = await follow(parseWebUrl(raw))
   return res.body.toString('utf8')
+}
+
+/** A web page's HTML and where it ended up after redirects, under the same rule. */
+export async function fetchPublicPageAt(raw: string): Promise<{ html: string; url: string }> {
+  const res = await follow(parseWebUrl(raw))
+  return { html: res.body.toString('utf8'), url: res.url.href }
 }

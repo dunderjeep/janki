@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { chainOp, message } from '@/components/chains/NextList'
 
 /** Sets or changes the page a front is worked on in, such as its Google Sheet. */
-export default function WorkspaceLink({ frontId, current, onChanged, label }: {
+export default function WorkspaceLink({ domain = 'money', frontId, current, onChanged, label }: {
+  domain?: string
   frontId: string
   current: string | null
   onChanged: () => Promise<void>
@@ -16,7 +17,7 @@ export default function WorkspaceLink({ frontId, current, onChanged, label }: {
   const save = async (value: string) => {
     setError(null)
     try {
-      await chainOp('money', { op: 'set', id: frontId, field: 'WORKSPACE', value })
+      await chainOp(domain, { op: 'set', id: frontId, field: 'WORKSPACE', value })
       setOpen(false)
       await onChanged()
     } catch (err) {

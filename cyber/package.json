@@ -1,0 +1,32 @@
+{
+  "name": "cyber",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Cyber: how a managed detection and response company works, told as one attack on one map, the OWASP Top 10 placed on that map, and live security checks on your own systems.",
+  "type": "module",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./server": "./src/server.ts",
+    "./ui": "./src/ui/index.ts",
+    "./story": "./src/data/story.ts",
+    "./checks": "./src/data/checks.ts"
+  },
+  "dependencies": {
+    "@janki/app-kit": "*",
+    "drizzle-orm": "^0.45.1"
+  },
+  "peerDependencies": {
+    "next": ">=15",
+    "react": ">=19",
+    "react-dom": ">=19"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "typescript": "^5"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

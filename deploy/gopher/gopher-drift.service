@@ -1,0 +1,14 @@
+# The Railway drift check (scripts/gopher-drift.mjs): runs tofu plan and
+# reports to Gopher. A user unit; install steps in deploy/tofu/README.md.
+[Unit]
+Description=Gopher: does Railway still match deploy/tofu?
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/janki
+ExecStart=/usr/bin/node %h/code/janki/scripts/gopher-drift.mjs
+# tofu plan is small, but this laptop is tight on memory.
+MemoryMax=1G
+Nice=10

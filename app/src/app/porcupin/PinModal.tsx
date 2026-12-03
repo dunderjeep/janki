@@ -7,6 +7,7 @@ import {
   type BoardView, type GraphName, type PinLink, type PinView,
 } from '@/lib/porcupin/types'
 import { api, jsonBody } from './intake'
+import PinGallery from './PinGallery'
 
 const AUTOSAVE_MS = 600
 
@@ -15,10 +16,12 @@ function formatBytes(n: number): string {
 }
 
 export default function PinModal({
-  pin, boards, onClose, onPrev, onNext, onPatch, onDelete, onPinChanged, onError,
+  pin, boards, blur, onClose, onPrev, onNext, onPatch, onDelete, onPinChanged, onError,
 }: {
   pin: PinView
   boards: BoardView[]
+  /** NSFW and not being shown: blurred until clicked. */
+  blur: boolean
   onClose: () => void
   onPrev: (() => void) | null
   onNext: (() => void) | null
@@ -30,6 +33,8 @@ export default function PinModal({
   const [title, setTitle] = useState(pin.title ?? '')
   const [description, setDescription] = useState(pin.description ?? '')
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [revealed, setRevealed] = useState(false)
+  const hidden = blur && !revealed
   const video = youtubeId(pin.sourceUrl)
 
   // Words are saved as you go, and flushed on the way out: Esc and the arrow
@@ -89,8 +94,17 @@ export default function PinModal({
               className="aspect-video w-full"
             />
           ) : (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={imageSrc(pin.id, 'full')} alt={pin.title ?? pin.filename} className="max-h-[60vh] max-w-full object-contain md:max-h-[92vh]" />
+            <div className="relative overflow-hidden">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={imageSrc(pin.id, hidden ? 'thumb' : 'full')} alt={pin.title ?? pin.filename}
+                className={`max-h-[60vh] max-w-full object-contain md:max-h-[92vh] ${hidden ? 'min-h-[40vh] scale-110 blur-3xl' : ''}`} />
+              {hidden && (
+                <button onClick={() => setRevealed(true)}
+                  className="absolute inset-0 flex items-center justify-center">
+                  <span className="rounded-full bg-black/70 px-4 py-2 text-sm font-medium text-white">NSFW · click to show</span>
+                </button>
+              )}
+            </div>
           )}
           {onPrev && <button aria-label="Previous" onClick={onPrev} className={`${arrow} left-3`}>‹</button>}
           {onNext && <button aria-label="Next" onClick={onNext} className={`${arrow} right-3`}>›</button>}
@@ -105,7 +119,11 @@ export default function PinModal({
                 {' · '}{formatBytes(pin.sizeBytes)}
                 {pin.width && pin.height ? ` · ${pin.width}×${pin.height}` : ''}
               </p>
-              {pin.sourceUrl && (
+              {pin.sourceUrl?.startsWith('/sketch/') ? (
+                <a href={pin.sourceUrl} className="block truncate text-amber-800 hover:underline">
+                  Edit in Sketch ✎
+                </a>
+              ) : pin.sourceUrl && (
                 <a href={pin.sourceUrl} target="_blank" rel="noreferrer" className="block truncate text-amber-800 hover:underline">
                   {new URL(pin.sourceUrl).hostname}
                 </a>
@@ -120,6 +138,12 @@ export default function PinModal({
             <textarea value={description} onChange={(e) => setDescription(e.target.value)} maxLength={5000} rows={4}
               placeholder="Add a description" aria-label="Description" className={`${field} resize-y`} />
           </div>
+
+          <label className="flex items-center gap-2 text-sm text-gray-700">
+            <input type="checkbox" checked={pin.nsfw} onChange={(e) => void onPatch(pin.id, { nsfw: e.target.checked })}
+              className="h-4 w-4 accent-rose-600" />
+            NSFW <span className="text-xs text-gray-500">blurred on the board and kept off the home page</span>
+          </label>
 
           <section>
             <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Projects</h2>
@@ -142,6 +166,8 @@ export default function PinModal({
           </section>
 
           <NodeLinks pin={pin} onPinChanged={onPinChanged} onError={onError} />
+
+          <PinGallery key={pin.id} pin={pin} />
 
           <div className="border-t border-gray-100 pt-3">
             {confirmDelete ? (

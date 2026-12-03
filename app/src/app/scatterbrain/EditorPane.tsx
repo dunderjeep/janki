@@ -8,7 +8,7 @@
  * When a save is refused nothing retries on its own: the text stays in the
  * editor and the choice is shown.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { type MutableRefObject, type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
 import type { BodyView, ItemView } from '@/lib/scatterbrain/types'
 import MarkdownEditor, { type EditorCommands } from './MarkdownEditor'
 import type { Actions } from './Workspace'
@@ -22,7 +22,18 @@ type Conflict = { conflict: 'changed'; message: string }
 
 const STATUS_TEXT: Record<Status, string> = { saved: 'Saved', unsaved: 'Editing…', saving: 'Saving…', error: 'Not saved' }
 
-export default function EditorPane({ item, words, actions }: { item: ItemView; words: number; actions: Actions }) {
+/** What `flushRef` is given: saves now and says whether everything typed is saved. */
+export type Flush = () => Promise<boolean>
+
+export default function EditorPane({ item, words, actions, flushRef, tools }: {
+  item: ItemView
+  words: number
+  actions: Actions
+  /** Filled with a Flush, for a caller that must act on the saved text (publishing it). */
+  flushRef?: MutableRefObject<Flush | null>
+  /** More controls for the editor bar, before the word count (Publish as writing). */
+  tools?: ReactNode
+}) {
   const url = `/api/scatterbrain/items/${item.id}/body`
   const [loaded, setLoaded] = useState<BodyView | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -114,6 +125,17 @@ export default function EditorPane({ item, words, actions }: { item: ItemView; w
     }
   }, [itemId, patchItem, setSessionWords, url])
 
+  useEffect(() => {
+    if (!flushRef) return
+    flushRef.current = async () => {
+      await save()
+      // A save already under way runs again with the newest text; wait for both.
+      for (let i = 0; saving.current && i < 300; i++) await new Promise((r) => setTimeout(r, 50))
+      return !saving.current && !dirty.current && !halted.current
+    }
+    return () => { flushRef.current = null }
+  }, [flushRef, save])
+
   const onChange = useCallback((next: string) => {
     text.current = next
     dirty.current = true
@@ -174,7 +196,9 @@ export default function EditorPane({ item, words, actions }: { item: ItemView; w
         {loaded.orgPath && (
           <span className="ml-3 truncate text-xs text-emerald-700" title="Saved straight to this file, as Org">{loaded.orgPath}</span>
         )}
-        <span className="ml-auto flex shrink-0 items-center gap-2 text-xs tabular-nums text-gray-500">
+        <span className="ml-auto" />
+        {tools}
+        <span className="ml-3 flex shrink-0 items-center gap-2 text-xs tabular-nums text-gray-500">
           {words.toLocaleString()}{item.targetWords ? ` / ${item.targetWords.toLocaleString()}` : ''} words
           {item.targetWords ? (
             <span role="progressbar" aria-label="Target for this item" aria-valuemin={0} aria-valuemax={item.targetWords} aria-valuenow={Math.min(words, item.targetWords)} className="block h-1 w-16 overflow-hidden rounded-full bg-gray-200">

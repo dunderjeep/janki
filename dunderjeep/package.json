@@ -1,0 +1,42 @@
+{
+  "name": "dunderjeep",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "The DunderJeep studio apps, moved off Firebase: Leopardy and Babble (live party games, guests welcome), Food Pairing Lab, NaNoKingORamaThon and Culture Club.",
+  "type": "module",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./server": "./src/server.ts",
+    "./schema": "./src/schema.ts",
+    "./ui": "./src/ui/index.ts",
+    "./ui.css": "./src/ui/dunderjeep.css"
+  },
+  "dependencies": {
+    "@janki/app-kit": "*",
+    "drizzle-orm": "^0.45.1",
+    "nanoid": "^5.1.6"
+  },
+  "peerDependencies": {
+    "@emotion/react": ">=11",
+    "@emotion/styled": ">=11",
+    "@mui/icons-material": ">=7",
+    "@mui/material": ">=7",
+    "next": ">=15",
+    "react": ">=19",
+    "react-dom": ">=19"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "tsx": "^4.19.0",
+    "typescript": "^5",
+    "pg": "^8",
+    "@types/pg": "^8"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --import tsx --test test/*.test.ts",
+    "import:firebase": "tsx scripts/import-firebase.ts"
+  }
+}

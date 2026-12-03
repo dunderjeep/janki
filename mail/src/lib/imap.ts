@@ -144,6 +144,9 @@ export async function syncAccount(a: AccountRow): Promise<SyncResult> {
                 sentAt: p.date ?? (msg.internalDate ? new Date(msg.internalDate) : null),
                 fromName: from?.name ?? '', fromAddr: from?.address ?? '',
                 toAddrs: addresses(p.to).slice(0, 2000),
+                ccAddrs: addresses(p.cc).slice(0, 2000),
+                replyTo: addresses(p.replyTo).slice(0, 1000),
+                refs: (Array.isArray(p.references) ? p.references : p.references ? [p.references] : []).join(' ').slice(0, 4000),
                 subject: (p.subject ?? '').slice(0, 1000),
                 // Without the [https://…] that text made from HTML puts after each link.
                 snippet: text.replace(/\[(?:https?|mailto):[^\]]*\]/g, '').replace(/\s+/g, ' ').trim().slice(0, 220),
@@ -173,7 +176,7 @@ export async function syncAccount(a: AccountRow): Promise<SyncResult> {
   }
 }
 
-export type Action = 'seen' | 'unseen' | 'archive' | 'trash'
+export type Action = 'seen' | 'unseen' | 'archive' | 'trash' | 'answered'
 
 const findUse = (list: ListResponse[], ...uses: string[]) => uses.map((u) => list.find((f) => f.specialUse === u)).find(Boolean)
 
@@ -193,6 +196,7 @@ export async function act(a: AccountRow, m: { folder: string; uidvalidity: numbe
       const uid = String(m.uid)
       if (action === 'seen') await c.messageFlagsAdd(uid, ['\\Seen'], { uid: true })
       else if (action === 'unseen') await c.messageFlagsRemove(uid, ['\\Seen'], { uid: true })
+      else if (action === 'answered') await c.messageFlagsAdd(uid, ['\\Answered'], { uid: true })
       else if (action === 'archive') {
         const to = findUse(list, '\\Archive', '\\All')
         if (!to) throw new AppError('This mailbox has no archive folder')
@@ -206,5 +210,16 @@ export async function act(a: AccountRow, m: { folder: string; uidvalidity: numbe
     } finally {
       lock.release()
     }
+  })
+}
+
+/**
+ * Puts a copy of an email just sent in the Sent folder. Gmail does this itself
+ * for mail sent through its SMTP server; most others don't.
+ */
+export async function appendSent(a: AccountRow, raw: Buffer): Promise<void> {
+  await session(loginOf(a), async (c) => {
+    const sent = (await c.list()).find((f) => f.specialUse === '\\Sent')
+    if (sent) await c.append(sent.path, raw, ['\\Seen'])
   })
 }

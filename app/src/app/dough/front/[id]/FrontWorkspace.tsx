@@ -3,15 +3,28 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import ChainTree from '@/components/chains/ChainTree'
+import { ProjectDocs } from '@/components/chains/docs'
 import { api, FlashBar, message, NextList, useNextActions } from '@/components/chains/NextList'
-import type { DoughView } from '@/lib/dough/view'
+import type { DomainView } from '@/lib/chains/store'
+import type { DoughSignals } from '@/lib/dough/money'
 import WorkspaceLink from '../../WorkspaceLink'
+import FrontAttachments from './FrontAttachments'
 import FrontDocuments from './FrontDocuments'
 import FrontLinks from './FrontLinks'
 import FrontRecipes from './FrontRecipes'
+import FrontSheets from './FrontSheets'
 
-const TABS = ['Workspace', 'Documents', 'Links', 'Recipes'] as const
-type Tab = (typeof TABS)[number]
+const ALL_TABS = ['Workspace', 'Sheets', 'Documents', 'Links', 'Recipes'] as const
+type Tab = (typeof ALL_TABS)[number]
+
+/** Where each type of project lives: its file, and the app to go back to. */
+const PLACES = {
+  money: { back: '/dough', backLabel: 'Dough', api: '/api/dough', file: 'dough.org', tabs: ALL_TABS },
+  life: { back: '/next', backLabel: 'Next', api: '/api/chains/life', file: 'tasks.org', tabs: ALL_TABS },
+} as const
+export type Place = keyof typeof PLACES
+
+type View = DomainView & { signals?: DoughSignals }
 
 const NONE: never[] = []
 
@@ -24,11 +37,13 @@ function hostOf(url: string) {
 }
 
 /**
- * One front with its workspace beside it: the to-dos on the left, the sheet
- * (or whatever the work happens in) on the right, so ticking a step off does
- * not mean leaving the work.
+ * One project with its workspace beside it: the to-dos on the
+ * left, the sheet (or whatever the work happens in) on the right, so ticking a
+ * step off does not mean leaving the work.
  */
-export default function FrontWorkspace({ initial, frontId }: { initial: DoughView; frontId: string }) {
+export default function FrontWorkspace({ initial, frontId, place = 'money' }: { initial: View; frontId: string; place?: Place }) {
+  const where = PLACES[place]
+  const TABS: readonly Tab[] = where.tabs
   const [view, setView] = useState(initial)
   const [error, setError] = useState<string | null>(null)
   const [frameKey, setFrameKey] = useState(0)
@@ -37,19 +52,19 @@ export default function FrontWorkspace({ initial, frontId }: { initial: DoughVie
   useEffect(() => {
     const h = decodeURIComponent(window.location.hash.slice(1))
     if ((TABS as readonly string[]).includes(h)) setTab(h as Tab)
-  }, [])
+  }, [TABS])
   const pick = (t: Tab) => {
     setTab(t)
     history.replaceState(null, '', `#${t}`)
   }
   const reload = useCallback(async () => {
     try {
-      setView(await api<DoughView>('/api/dough'))
+      setView(await api<View>(where.api))
       setError(null)
     } catch (err) {
       setError(message(err))
     }
-  }, [])
+  }, [where.api])
 
   const front = view.fronts.find((f) => f.id === frontId) ?? null
   const mine = useMemo(() => (front ? view.next.filter((a) => a.frontId === front.id) : NONE), [view, front])
@@ -60,16 +75,16 @@ export default function FrontWorkspace({ initial, frontId }: { initial: DoughVie
   if (!front) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-10 text-sm text-gray-600">
-        That front is no longer in dough.org. <Link className="text-sky-800 hover:underline" href="/dough">Back to Dough</Link>
+        That project is no longer in {where.file}. <Link className="text-sky-800 hover:underline" href={where.back}>Back to {where.backLabel}</Link>
       </div>
     )
   }
-  const signal = view.signals.fronts[front.id]
+  const signal = view.signals?.fronts[front.id]
 
   return (
     <div className="mx-auto grid max-w-[1800px] gap-4 px-4 py-4 lg:grid-cols-[380px_minmax(0,1fr)]">
       <aside className="min-w-0 space-y-3">
-        <Link href="/dough" className="text-sm text-sky-800 hover:underline">← Dough</Link>
+        <Link href={where.back} className="text-sm text-sky-800 hover:underline">← {where.backLabel}</Link>
         <div>
           <h1 className="text-xl font-semibold text-gray-900 break-words">{front.title}</h1>
           {front.purpose && <p className="text-xs text-gray-600 break-words">Why: {front.purpose}</p>}
@@ -83,7 +98,7 @@ export default function FrontWorkspace({ initial, frontId }: { initial: DoughVie
         </section>
         <section className="rounded-lg border border-gray-200 bg-white p-3">
           <h2 className="mb-1.5 text-sm font-medium text-gray-700">The chain</h2>
-          <ChainTree domain="money" front={front} nextIds={nextIds} needsIds={needsIds} onChanged={reload}
+          <ChainTree domain={place} front={front} nextIds={nextIds} needsIds={needsIds} onChanged={reload}
                     index={view.index} fronts={view.fronts} domainTitles={{ life: 'Life', money: 'Money' }} />
         </section>
       </aside>
@@ -100,9 +115,19 @@ export default function FrontWorkspace({ initial, frontId }: { initial: DoughVie
             </button>
           ))}
         </nav>
-        {tab === 'Documents' && <FrontDocuments frontId={front.id} />}
+        {tab === 'Documents' && (
+          <div className="space-y-6">
+            <ProjectDocs key={front.id} place={place} project={front.id} />
+            <FrontAttachments frontId={front.id} frontTitle={front.title} />
+            <div className="space-y-2">
+              <h3 className="text-[11px] font-medium uppercase tracking-wide text-gray-500">Files</h3>
+              <FrontDocuments frontId={front.id} />
+            </div>
+          </div>
+        )}
         {tab === 'Links' && <FrontLinks frontId={front.id} signal={front.signal} />}
         {tab === 'Recipes' && <FrontRecipes frontId={front.id} />}
+        {tab === 'Sheets' && <FrontSheets key={front.id} frontId={front.id} frontTitle={front.title} />}
         {tab !== 'Workspace' ? null : front.workspace ? (
           <>
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -110,7 +135,7 @@ export default function FrontWorkspace({ initial, frontId }: { initial: DoughVie
               <span className="flex flex-wrap items-center gap-3">
                 <button className="text-sky-800 hover:underline" onClick={() => setFrameKey((k) => k + 1)}>Reload</button>
                 <a className="text-sky-800 hover:underline" href={front.workspace} target="_blank" rel="noopener noreferrer">Open in a new tab ↗</a>
-                <WorkspaceLink frontId={front.id} current={front.workspace} onChanged={reload} label="Change link" />
+                <WorkspaceLink domain={place} frontId={front.id} current={front.workspace} onChanged={reload} label="Change link" />
               </span>
             </div>
             <iframe
@@ -127,8 +152,8 @@ export default function FrontWorkspace({ initial, frontId }: { initial: DoughVie
           </>
         ) : (
           <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-gray-300 text-sm text-gray-600">
-            <p>Add the link to where this front&apos;s work happens, such as its Google Sheet.</p>
-            <WorkspaceLink frontId={front.id} current={null} onChanged={reload} label="+ Workspace link" />
+            <p>Add the link to where this project&apos;s work happens, such as its Google Sheet.</p>
+            <WorkspaceLink domain={place} frontId={front.id} current={null} onChanged={reload} label="+ Workspace link" />
           </div>
         )}
       </section>

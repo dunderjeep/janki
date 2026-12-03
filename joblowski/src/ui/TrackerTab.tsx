@@ -4,9 +4,13 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useRouter } from 'next/navigation'
 import JobControls from './JobControls'
 import {
+  docOfNote,
+  isDocNote,
+  isEmailNote,
   OPEN_STATUSES,
   STATUSES,
   STATUS_LABEL,
+  UNSENT_STATUSES,
   isHttpUrl,
   sourceLabel,
   type Application,
@@ -17,7 +21,14 @@ import {
 } from '../lib/types'
 import { api, daysUntil, inputClass, localToday, message, primaryClass, secondaryClass, shortDate, STATUS_PILL } from './ui'
 
-type Sort = 'due' | 'applied' | 'added' | 'category'
+type SortKey = 'company' | 'role' | 'category' | 'status' | 'date' | 'due' | 'sent'
+type Sort = { key: SortKey; desc: boolean }
+
+/** Dates start newest first, the due date soonest first, text A to Z. */
+const FIRST_DESC: Record<SortKey, boolean> = { company: false, role: false, category: false, status: false, date: true, due: false, sent: true }
+
+/** When it went out, or for a job not sent yet, when it was added. */
+const dateOf = (a: Application) => a.dateApplied ?? a.createdAt
 
 /** Offered in the category box; anything else typed is kept too. */
 const CATEGORIES = ['Software / IT', 'Kitchen']
@@ -45,13 +56,16 @@ type Form = {
   address: string
   status: Status
   parkedUntil: string
+  waitingOn: string
+  waitingUntil: string
+  waitingTime: string
   dateApplied: string
   dueDate: string
   notes: string
   posting: string
 }
 
-const emptyForm: Form = { company: '', role: '', url: '', location: '', category: '', address: '', status: 'saved', parkedUntil: '', dateApplied: '', dueDate: '', notes: '', posting: '' }
+const emptyForm: Form = { company: '', role: '', url: '', location: '', category: '', address: '', status: 'saved', parkedUntil: '', waitingOn: '', waitingUntil: '', waitingTime: '', dateApplied: '', dueDate: '', notes: '', posting: '' }
 
 function DocPicker({ label, kind, pin, documents, disabled, onTailor, choice, setChoice }: {
   label: string
@@ -109,6 +123,9 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
           address: app.address ?? '',
           status: app.status,
           parkedUntil: app.parkedUntil ?? '',
+          waitingOn: app.waitingOn ?? '',
+          waitingUntil: app.waitingUntil ?? '',
+          waitingTime: app.waitingTime ?? '',
           dateApplied: app.dateApplied ?? '',
           dueDate: app.dueDate ?? '',
           notes: app.notes,
@@ -124,28 +141,46 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const [noteDate, setNoteDate] = useState(localToday)
+  const [statusSaved, setStatusSaved] = useState(false)
+
+  // What the form held when last saved, so closing can tell whether anything would be lost.
+  const savedForm = useRef(JSON.stringify(form))
+  const dirty = JSON.stringify(form) !== savedForm.current ||
+    resumeId !== (app?.resume?.documentId ?? '') || letterId !== (app?.letter?.documentId ?? '')
+  const close = () => {
+    if (dirty && !busy && !window.confirm('Close without saving your changes?')) return
+    onClose()
+  }
+  const closeRef = useRef(close)
+  closeRef.current = close
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && closeRef.current()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [])
 
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setForm((f) => ({ ...f, [key]: value }))
   const urlBad = form.url.trim() !== '' && !isHttpUrl(form.url.trim())
 
   const persist = async (overrides: Partial<Form> = {}): Promise<void> => {
+    const r = await send(overrides)
+    // The job is saved either way; only the calendar entry is missing.
+    if (r.calendar && r.calendar !== 'added') window.alert(r.calendar)
+  }
+
+  const send = async (overrides: Partial<Form>): Promise<{ calendar?: string | null }> => {
     const body = { ...form, ...overrides }
     if (app) {
       const payload: Record<string, unknown> = { ...body }
       // Only a changed choice is sent, so saving never replaces the kept copy.
       if (resumeId !== (app.resume?.documentId ?? '')) payload.resumeDocumentId = resumeId || null
       if (letterId !== (app.letter?.documentId ?? '')) payload.letterDocumentId = letterId || null
-      await api(`/api/joblowski/applications/${app.id}`, 'PATCH', payload)
-    } else {
-      const created = await api<{ id: string; existed: boolean }>('/api/joblowski/applications', 'POST', body)
-      if (created.existed) throw new Error('You are already tracking a job with that link')
+      return api<{ calendar?: string | null }>(`/api/joblowski/applications/${app.id}`, 'PATCH', payload)
     }
+    const created = await api<{ id: string; existed: boolean }>('/api/joblowski/applications', 'POST', body)
+    if (created.existed) throw new Error('You are already tracking a job with that link')
+    return {}
   }
 
   const finish = async (run: () => Promise<void>) => {
@@ -162,8 +197,32 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
   }
 
   const save = () => finish(persist)
+
+  /** A status change on a tracked job is saved the moment it is picked, so closing the drawer can't lose it. */
+  const changeStatus = async (status: Status) => {
+    set('status', status)
+    setStatusSaved(false)
+    if (!app || status === 'parked') return // parking asks for a date first; Save does it
+    setBusy(true)
+    setError(null)
+    // Sending it stamps the date applied; keep the form in step so a later Save doesn't clear it.
+    const stamp = UNSENT_STATUSES.includes(form.status) && !UNSENT_STATUSES.includes(status) && !form.dateApplied ? { dateApplied: localToday() } : {}
+    try {
+      await api(`/api/joblowski/applications/${app.id}`, 'PATCH', { status, ...stamp })
+      const cleared = { waitingOn: '', waitingUntil: '', waitingTime: '' } // a wait belongs to the status it was set in
+      setForm((f) => ({ ...f, status, ...stamp, ...cleared }))
+      savedForm.current = JSON.stringify({ ...JSON.parse(savedForm.current), status, ...stamp, ...cleared })
+      setStatusSaved(true)
+      await onSaved()
+    } catch (err) {
+      set('status', form.status)
+      setError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   /** Kept for later, or until a day: no due-date nag and no to-do in Dough until it is back. */
-  const park = (until: string | null) => finish(() => persist({ status: 'parked', parkedUntil: until ?? '' }))
+  const park = (until: string | null) => finish(() => persist({ status: 'parked', parkedUntil: until ?? '', waitingOn: '', waitingUntil: '', waitingTime: '' }))
 
   const logNote = async (e: FormEvent) => {
     e.preventDefault()
@@ -253,11 +312,11 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
   )
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/30" onClick={close}>
       <div role="dialog" aria-modal aria-label={app ? 'Edit job' : 'Add job'} className="h-full w-full max-w-md overflow-y-auto bg-white p-5 shadow-xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-lg font-semibold text-gray-900">{app ? 'Job details' : 'Add a job'}</h2>
-          <button className="text-gray-500 hover:text-gray-900 text-xl leading-none" aria-label="Close" onClick={onClose}>×</button>
+          <button className="text-gray-500 hover:text-gray-900 text-xl leading-none" aria-label="Close" onClick={close}>×</button>
         </div>
         <div className="space-y-3">
           {field('Company', 'company', true)}
@@ -271,8 +330,15 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
                   href={form.url.trim()}
                   target="_blank"
                   rel="noopener noreferrer"
+                  onClick={(e) => {
+                    // A size makes the browser open a separate window, not a tab; middle-click still gives a tab.
+                    e.preventDefault()
+                    const w = Math.min(1200, window.screen.availWidth - 80)
+                    const h = window.screen.availHeight - 80
+                    window.open(form.url.trim(), '_blank', `noopener,noreferrer,width=${w},height=${h},left=40,top=40`)
+                  }}
                   className="shrink-0 rounded-lg border border-gray-200 px-3 py-2 text-sm text-sky-800 hover:bg-sky-50"
-                  title="Open the ad in a new tab"
+                  title="Open the ad in a new window"
                 >
                   Open ↗
                 </a>
@@ -295,15 +361,30 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
           </label>
           <label className="block">
             <span className="block text-xs font-medium text-gray-600 mb-1">Status</span>
-            <select className={inputClass} value={form.status} onChange={(e) => set('status', e.target.value as Status)}>
+            <select className={inputClass} value={form.status} disabled={busy} onChange={(e) => void changeStatus(e.target.value as Status)}>
               {STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
             </select>
+            {statusSaved && <span className="mt-1 block text-xs text-emerald-700">Status saved</span>}
           </label>
           {form.status === 'parked' && (
             <label className="block">
               <span className="block text-xs font-medium text-gray-600 mb-1">Comes back on (empty parks it until you say)</span>
               <input type="date" className={inputClass} value={form.parkedUntil} onChange={(e) => set('parkedUntil', e.target.value)} />
             </label>
+          )}
+          {form.status !== 'parked' && (
+            <div className="block">
+              <span className="block text-xs font-medium text-gray-600 mb-1">Waiting on</span>
+              <div className="flex flex-wrap gap-2">
+                <input className={`${inputClass} min-w-[9rem] flex-1`} value={form.waitingOn} onChange={(e) => set('waitingOn', e.target.value)} placeholder="the interview, their answer…" aria-label="Waiting on" />
+                <input type="date" className="rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm text-gray-800" value={form.waitingUntil} onChange={(e) => set('waitingUntil', e.target.value)} aria-label="Until" />
+                <input type="time" className="rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm text-gray-800" value={form.waitingTime} onChange={(e) => set('waitingTime', e.target.value)} aria-label="At" disabled={!form.waitingUntil} />
+                {(form.waitingOn || form.waitingUntil) && (
+                  <button type="button" className="text-xs text-gray-500 hover:text-gray-900" onClick={() => setForm((f) => ({ ...f, waitingOn: '', waitingUntil: '', waitingTime: '' }))}>Clear</button>
+                )}
+              </div>
+              <span className="mt-1 block text-xs text-gray-500">No to-do while it waits; it comes back on the day. With a time, it goes in your calendar.</span>
+            </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             <label className="block">
@@ -350,12 +431,55 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
             <span className="block text-xs font-medium text-gray-600 mb-1">Notes</span>
             <textarea className={inputClass} rows={4} value={form.notes} onChange={(e) => set('notes', e.target.value)} />
           </label>
+          {app && app.history.some((h) => isEmailNote(h.note)) && (
+            <div>
+              <p className="text-xs font-medium text-gray-600 mb-1">Emails</p>
+              <ul className="space-y-1">
+                {app.history.filter((h) => isEmailNote(h.note)).map((h) => {
+                  const note = h.note as string
+                  const cut = note.indexOf('\n')
+                  return (
+                    <li key={h.id} className="rounded-lg border border-gray-200 bg-white">
+                      <details>
+                        <summary className="flex cursor-pointer items-start gap-2 px-3 py-2 text-xs text-gray-700">
+                          <span className="shrink-0 text-gray-500">{shortDate(h.at)}</span>
+                          <span className="flex-1">{note.slice(0, cut).slice('Email from '.length)}</span>
+                          <button type="button" className="text-gray-400 hover:text-red-700" title="Remove this email" aria-label="Remove this email" onClick={(e) => { e.preventDefault(); if (confirm('Remove this email from the job?')) removeNote(h.id) }}>×</button>
+                        </summary>
+                        <div className="max-h-96 overflow-auto whitespace-pre-wrap border-t border-gray-100 px-3 py-2 text-xs text-gray-700">{note.slice(cut).trim()}</div>
+                      </details>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
+          {app && app.history.some((h) => isDocNote(h.note)) && (
+            <div>
+              <p className="text-xs font-medium text-gray-600 mb-1">Documents</p>
+              <ul className="space-y-1">
+                {app.history.filter((h) => isDocNote(h.note)).map((h) => {
+                  const d = docOfNote(h.note as string)
+                  return (
+                    <li key={h.id} className="flex items-start gap-2 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700">
+                      <span className="shrink-0 text-gray-500">{shortDate(h.at)}</span>
+                      <span className="flex-1">
+                        <a href={d.url} target="_blank" rel="noopener" className="text-sky-800 hover:underline">{d.title}</a>
+                        {d.byline && <span className="block text-gray-500">{d.byline}</span>}
+                      </span>
+                      <button type="button" className="text-gray-400 hover:text-red-700" title="Remove this link (the document itself stays)" aria-label="Remove this document" onClick={() => removeNote(h.id)}>×</button>
+                    </li>
+                  )
+                })}
+              </ul>
+            </div>
+          )}
           {app && (
             <div>
               <p className="text-xs font-medium text-gray-600 mb-1">History</p>
-              {app.history.length > 0 && (
+              {app.history.some((h) => !isEmailNote(h.note) && !isDocNote(h.note)) && (
                 <ul className="text-xs text-gray-600 space-y-0.5">
-                  {app.history.map((h) => (
+                  {app.history.filter((h) => !isEmailNote(h.note) && !isDocNote(h.note)).map((h) => (
                     <li key={h.id}>
                       {shortDate(h.at)}: {h.status ? STATUS_LABEL[h.status] : h.note}
                       {h.status === null && (
@@ -395,27 +519,35 @@ function Drawer({ app, documents, categories, onClose, onSaved }: {
   )
 }
 
-export default function TrackerTab({ applications, documents, reload, openJob = null }: {
+export default function TrackerTab({ applications, documents, reload, openJob = null, onOpened }: {
   applications: Application[]
   documents: DocSummary[]
   reload: () => Promise<void>
   /** A job to open on arrival, from a link in Dough or Next. */
   openJob?: string | null
+  /** Called once that job is open, so the same link works again after the drawer is closed. */
+  onOpened?: () => void
 }) {
   const [filter, setFilter] = useState<Status | 'open' | 'all'>('open')
-  const [sort, setSort] = useState<Sort>('due')
+  const [sort, setSort] = useState<Sort>({ key: 'date', desc: true })
   const [category, setCategory] = useState<string>('')
   const [query, setQuery] = useState('')
   const [editing, setEditing] = useState<Application | 'new' | null>(null)
-  const opened = useRef<string | null>(null)
+  const reloadedFor = useRef<string | null>(null)
 
   useEffect(() => {
-    if (!openJob || opened.current === openJob) return
+    if (!openJob) return
     const app = applications.find((a) => a.id === openJob)
-    if (!app) return
-    opened.current = openJob
-    setEditing(app)
-  }, [openJob, applications])
+    if (app) {
+      setEditing(app)
+      onOpened?.()
+      return
+    }
+    // Tracked since this page loaded (from Search, Mail, another tab): fetch the list once and look again.
+    if (reloadedFor.current === openJob) return
+    reloadedFor.current = openJob
+    void reload()
+  }, [openJob, applications, onOpened, reload])
 
   const counts = useMemo(() => {
     const map = new Map<Status, number>()
@@ -439,18 +571,42 @@ export default function TrackerTab({ applications, documents, reload, openJob = 
       const hay = [a.company, a.role, a.category, a.location, a.address, a.notes, a.url].filter(Boolean).join(' ').toLowerCase()
       return words.every((w) => hay.includes(w))
     })
-    const last = '9999-99-99'
-    return [...kept].sort((a, b) => {
-      if (sort === 'category') {
-        const byCat = (a.category ?? '\uffff').localeCompare(b.category ?? '\uffff')
-        if (byCat) return byCat
-        return (a.dueDate ?? last).localeCompare(b.dueDate ?? last)
+    const value = (a: Application): string | number | null => {
+      switch (sort.key) {
+        case 'company': return a.company.toLowerCase()
+        case 'role': return a.role.toLowerCase()
+        case 'category': return a.category?.toLowerCase() || null
+        case 'status': return STATUSES.indexOf(a.status)
+        case 'date': return dateOf(a)
+        case 'due': return a.dueDate
+        case 'sent': return (a.resume ? 2 : 0) + (a.letter ? 1 : 0) || null
       }
-      if (sort === 'due') return (a.dueDate ?? last).localeCompare(b.dueDate ?? last)
-      if (sort === 'applied') return (b.dateApplied ?? '').localeCompare(a.dateApplied ?? '')
-      return b.createdAt.localeCompare(a.createdAt)
+    }
+    return [...kept].sort((a, b) => {
+      const x = value(a)
+      const y = value(b)
+      // Empty cells stay at the bottom whichever way the column runs.
+      if (x !== y) {
+        if (x === null) return 1
+        if (y === null) return -1
+        const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))
+        if (c) return sort.desc ? -c : c
+      }
+      return dateOf(b).localeCompare(dateOf(a))
     })
   }, [applications, filter, sort, category, query])
+
+  const header = (key: SortKey, label: string, className = '') => (
+    <th className={`py-2 pr-4 whitespace-nowrap ${className}`} aria-sort={sort.key === key ? (sort.desc ? 'descending' : 'ascending') : undefined}>
+      <button
+        className={`font-medium hover:text-sky-800 ${sort.key === key ? 'text-gray-900' : ''}`}
+        onClick={() => setSort((s) => (s.key === key ? { key, desc: !s.desc } : { key, desc: FIRST_DESC[key] }))}
+        title={`Sort by ${label.toLowerCase()}`}
+      >
+        {label}{sort.key === key ? (sort.desc ? ' ↓' : ' ↑') : ''}
+      </button>
+    </th>
+  )
 
   const open = applications.filter((a) => OPEN_STATUSES.includes(a.status)).length
   const chip = (key: Status | 'open' | 'all', label: string, n: number) => (
@@ -470,15 +626,6 @@ export default function TrackerTab({ applications, documents, reload, openJob = 
         {STATUSES.map((s) => chip(s, STATUS_LABEL[s], counts.get(s) ?? 0))}
         {chip('all', 'All', applications.length)}
         <div className="ml-auto flex items-center gap-2">
-          <label className="text-sm text-gray-500">
-            <span className="sr-only">Sort by</span>
-            <select className="rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm text-gray-800" value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-              <option value="due">Due soonest</option>
-              <option value="applied">Applied recently</option>
-              <option value="added">Added recently</option>
-              <option value="category">Category</option>
-            </select>
-          </label>
           <button className={primaryClass} onClick={() => setEditing('new')}>Add job</button>
         </div>
       </div>
@@ -515,15 +662,13 @@ export default function TrackerTab({ applications, documents, reload, openJob = 
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-gray-200 text-left text-xs font-medium text-gray-500">
-                <th className="py-2 pr-4">Company</th>
-                <th className="py-2 pr-4">Role</th>
-                <th className="hidden py-2 pr-4 md:table-cell">
-                  <button className="font-medium hover:text-sky-800" onClick={() => setSort('category')} title="Sort by category">Category{sort === 'category' ? ' ↓' : ''}</button>
-                </th>
-                <th className="py-2 pr-4">Status</th>
-                <th className="hidden py-2 pr-4 whitespace-nowrap sm:table-cell">Applied</th>
-                <th className="py-2 pr-4 whitespace-nowrap">Due</th>
-                <th className="hidden py-2 pr-4 sm:table-cell">Sent</th>
+                {header('company', 'Company')}
+                {header('role', 'Role')}
+                {header('category', 'Category', 'hidden md:table-cell')}
+                {header('status', 'Status')}
+                {header('date', 'Date', 'hidden sm:table-cell')}
+                {header('due', 'Due')}
+                {header('sent', 'Sent', 'hidden sm:table-cell')}
                 <th className="py-2">Link</th>
               </tr>
             </thead>
@@ -541,8 +686,17 @@ export default function TrackerTab({ applications, documents, reload, openJob = 
                   <td className="py-2.5 pr-4 whitespace-nowrap">
                     <span className={`rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_PILL[a.status]}`}>{STATUS_LABEL[a.status]}</span>
                     {a.status === 'parked' && a.parkedUntil && <span className="ml-1 text-xs text-gray-500">until {shortDate(a.parkedUntil)}</span>}
+                    {a.waitingOn && (
+                      <span className="block text-xs text-gray-500" title="No to-do until then">
+                        ⏳ {a.waitingOn}{a.waitingUntil && `, ${shortDate(a.waitingUntil)}`}{a.waitingTime && ` ${a.waitingTime}`}
+                      </span>
+                    )}
                   </td>
-                  <td className="hidden py-2.5 pr-4 text-gray-700 whitespace-nowrap sm:table-cell">{shortDate(a.dateApplied)}</td>
+                  <td className="hidden py-2.5 pr-4 text-gray-700 whitespace-nowrap sm:table-cell">
+                    {a.dateApplied
+                      ? <span title="Applied">{shortDate(a.dateApplied)}</span>
+                      : <span className="text-gray-400" title="Added; not applied yet">added {shortDate(a.createdAt)}</span>}
+                  </td>
                   <td className="py-2.5 pr-4 whitespace-nowrap"><DueCell app={a} /></td>
                   <td className="hidden py-2.5 pr-4 text-xs text-gray-500 whitespace-nowrap sm:table-cell">{[a.resume && 'Résumé', a.letter && 'Letter'].filter(Boolean).join(', ') || '—'}</td>
                   <td className="py-2.5">

@@ -32,7 +32,11 @@ export const SOURCES = [
 ] as const
 export type SourceKey = (typeof SOURCES)[number]['key']
 export const SOURCE_KEYS = SOURCES.map((s) => s.key) as SourceKey[]
-export const sourceLabel = (key: string | null) => SOURCES.find((s) => s.key === key)?.label ?? key ?? ''
+/** Listings received from the host carry the source "fed:<who>", such as "fed:Some Board". */
+export const FED = 'fed:'
+export const isFedSource = (key: string) => key.startsWith(FED)
+export const sourceLabel = (key: string | null) =>
+  key && isFedSource(key) ? key.slice(FED.length) : SOURCES.find((s) => s.key === key)?.label ?? key ?? ''
 
 export type PinnedDoc = {
   revisionId: string
@@ -57,6 +61,12 @@ export type Application = {
   status: Status
   /** When a parked job comes back on its own; null parks it until you say. */
   parkedUntil: string | null
+  /** What it is waiting on, such as "the interview"; no to-do while it waits. */
+  waitingOn: string | null
+  /** The day the wait ends and the to-do comes back; null waits until cleared. */
+  waitingUntil: string | null
+  /** HH:MM on that day, such as when the interview is. */
+  waitingTime: string | null
   dateApplied: string | null
   dueDate: string | null
   notes: string
@@ -91,7 +101,10 @@ export type DraftNotes = {
   termsFromAd: string[]
 }
 
-export type Doc = DocSummary & { body: string; revisions: Revision[]; aiNotes: DraftNotes | null; derivedFrom: string | null }
+/** A tracked job this document is attached to, so the editor can lead back to it. */
+export type DocJob = { id: string; company: string; role: string; status: Status; url: string | null }
+
+export type Doc = DocSummary & { body: string; revisions: Revision[]; aiNotes: DraftNotes | null; derivedFrom: string | null; jobs: DocJob[] }
 
 /** Narrowing a search beyond its words: how recent, which language, starting at once, stating pay. */
 export type SearchFilters = { days: number | null; language: '' | 'en' | 'no'; soon: boolean; paid: boolean }
@@ -149,6 +162,8 @@ export type SavedSearch = {
   sources: SourceKey[]
   filters: SearchFilters
   alert: boolean
+  /** Who sends this alert's listings, for one received from the host; null for a search of the boards. */
+  fedBy: string | null
   lastRunAt: string | null
   unseen: number
 }
@@ -165,3 +180,15 @@ export function isHttpUrl(value: string): boolean {
 }
 
 export const PLACEHOLDER = /\{\{\s*(company|role|date)\s*\}\}/gi
+
+/** A history note that is a filed email starts with this; its first line names sender and subject, the rest is the email. */
+export const EMAIL_PREFIX = 'Email from '
+export const isEmailNote = (note: string | null): note is string => !!note && note.startsWith(EMAIL_PREFIX) && note.includes('\n')
+
+/** A history note that is a filed document: "Document: <title>", then its address, then who wrote it (may be empty). */
+export const DOC_PREFIX = 'Document: '
+export const isDocNote = (note: string | null): note is string => !!note && note.startsWith(DOC_PREFIX) && note.includes('\n')
+export const docOfNote = (note: string) => {
+  const [head, url = '', byline = ''] = note.split('\n')
+  return { title: head.slice(DOC_PREFIX.length), url, byline }
+}

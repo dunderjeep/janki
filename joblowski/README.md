@@ -31,6 +31,7 @@ Set these in `.env.local`, all optional:
 | `ANTHROPIC_API_KEY` | Turns on drafting and revising résumés and letters with Claude. Without it, everything else works. |
 | `JOBLOWSKI_DATA_DIR` | Where the database is kept. Default: `~/.joblowski`. |
 | `JOBLOWSKI_ALERTS` | `off` stops the saved-search alerts from running in the background. |
+| `JOBLOWSKI_RETENTION_DAYS` | Listings not seen on any board for this many days are deleted once a day, unless tracked, dismissed or still unseen in an alert. Default: 30. Only where alerts run. |
 | `CHROME_PATH` | Chrome or Chromium, used for PDF export. Default: `/usr/bin/google-chrome`. |
 
 ## How it is built

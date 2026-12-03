@@ -19,7 +19,7 @@ postgres_data/
 pgadmin_data/
 
 # Reference books — kept locally, not in history (copyrighted, ~8 MB)
-books/
+/books/
 How to Prove It*/
 
 # Personal bank and card statements — real account data, never in history

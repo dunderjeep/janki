@@ -7,6 +7,8 @@ import { formatNok, mvaInGross, parseOre } from '@/lib/bokki/money'
 
 type Kind = 'expense' | 'sale' | 'owner_in' | 'owner_out'
 type Option = { code: string; name: string; nameEn: string; hint?: string }
+/** An expense to start from, e.g. a bill just marked paid in Next's Bills tab. */
+export type VoucherPrefill = { postedOn?: string; description?: string; counterparty?: string; amount?: string; accountCode?: string; mvaRate?: string }
 
 const KINDS: { kind: Kind; label: string; help: string }[] = [
   { kind: 'expense', label: 'Expense', help: 'A receipt or invoice for something the business bought.' },
@@ -34,21 +36,24 @@ export function VoucherForm({
   expenseAccounts,
   incomeAccounts,
   accountNames,
+  prefill,
 }: {
   today: string
   expenseAccounts: Option[]
   incomeAccounts: Option[]
   accountNames: Record<string, string>
+  prefill?: VoucherPrefill
 }) {
   const router = useRouter()
   const [kind, setKind] = useState<Kind>('expense')
-  const [postedOn, setPostedOn] = useState(today)
-  const [description, setDescription] = useState('')
-  const [counterparty, setCounterparty] = useState('')
-  const [amount, setAmount] = useState('')
-  const [accountCode, setAccountCode] = useState('4000')
+  const [postedOn, setPostedOn] = useState(prefill?.postedOn ?? today)
+  const [description, setDescription] = useState(prefill?.description ?? '')
+  const [counterparty, setCounterparty] = useState(prefill?.counterparty ?? '')
+  const [amount, setAmount] = useState(prefill?.amount ?? '')
+  const known = (c?: string) => (c && expenseAccounts.some((a) => a.code === c) ? c : undefined)
+  const [accountCode, setAccountCode] = useState(known(prefill?.accountCode) ?? '4000')
   const [moneyCode, setMoneyCode] = useState('2030')
-  const [mvaRate, setMvaRate] = useState('15')
+  const [mvaRate, setMvaRate] = useState(prefill?.mvaRate ?? (prefill?.accountCode ? '25' : '15'))
   const [mvaText, setMvaText] = useState<string | null>(null) // null = follow the amount
   const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)

@@ -6,10 +6,13 @@ import { db, mailHost } from '../host'
 import { accounts, messages, rules, type AccountRow, type MessageRow, type RuleRow } from '../schema'
 import { seal } from './crypto'
 import { act, listFolders, loginOf, syncAccount, type Action, type FolderInfo, type Login } from './imap'
+import { smtpOf } from './send'
 
 export type AccountView = {
   id: string; label: string; address: string; host: string; port: number; secure: boolean; username: string
   folders: string[]; syncDays: number; lastSyncAt: string | null; lastError: string | null
+  /** Where it sends from, as set or worked out from the IMAP server; `smtpSet`: set by hand. */
+  smtpHost: string; smtpPort: number; smtpSet: boolean
 }
 
 export type MessageSummary = {
@@ -17,7 +20,7 @@ export type MessageSummary = {
   fromName: string; fromAddr: string; subject: string; snippet: string; seen: boolean
 }
 
-export type MessageView = MessageSummary & { toAddrs: string; textBody: string; htmlBody: string | null }
+export type MessageView = MessageSummary & { toAddrs: string; ccAddrs: string; replyTo: string; textBody: string; htmlBody: string | null }
 
 /** Ready-made settings for the common providers. Any other IMAP server works too. */
 export const PROVIDERS = [
@@ -30,6 +33,7 @@ export const PROVIDERS = [
 const view = (a: AccountRow): AccountView => ({
   id: a.id, label: a.label, address: a.address, host: a.host, port: a.port, secure: a.secure, username: a.username,
   folders: a.folders, syncDays: a.syncDays, lastSyncAt: a.lastSyncAt?.toISOString() ?? null, lastError: a.lastError,
+  smtpHost: smtpOf(a).host, smtpPort: smtpOf(a).port, smtpSet: !!a.smtpHost,
 })
 
 const str = (v: unknown, what: string, max = 300) => {
@@ -100,6 +104,15 @@ export async function updateAccount(uid: string, id: string, body: Record<string
     const list = body.folders.filter((f): f is string => typeof f === 'string' && f.length > 0).slice(0, 20)
     if (!list.length) throw new AppError('Choose at least one folder')
     set.folders = list
+  }
+  // Where it sends from: a server and port, or empty to work it out from the IMAP server again.
+  if (typeof body.smtpHost === 'string') {
+    const host = body.smtpHost.trim().toLowerCase()
+    if (host && !/^[a-z0-9.-]{1,253}$/.test(host)) throw new AppError('That is not a server name')
+    const port = Number(body.smtpPort ?? 587)
+    if (host && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new AppError('That port is not a port number')
+    set.smtpHost = host || null
+    set.smtpPort = host ? port : null
   }
   if (typeof body.password === 'string' && body.password.trim()) {
     await listFolders({ ...loginOf(a), password: body.password.trim() })
@@ -180,7 +193,7 @@ export async function searchMail(uid: string, q: string, o: { since?: Date; limi
   if (o.from) conds.push(sql`${messages.fromAddr} ilike ${'%' + o.from.replace(/[\\%_]/g, '\\$&') + '%'}`)
   if (o.since) conds.push(sql`${messages.sentAt} >= ${o.since}`)
   const rows = await db.select().from(messages).where(and(...conds)).orderBy(desc(messages.sentAt)).limit(Math.min(1000, o.limit ?? 200))
-  return rows.map(({ ownerUid: _o, uidvalidity: _v, uid: _u, messageId: _m, fetchedAt: _f, processedAt: _p, removedAt: _r, ...r }) => iso(r))
+  return rows.map(({ ownerUid: _o, uidvalidity: _v, uid: _u, messageId: _m, fetchedAt: _f, processedAt: _p, removedAt: _r, refs: _x, ...r }) => iso(r))
 }
 
 /** Off the lists now (it left the mailbox); the copy stays REMOVED_DAYS for other apps, then a sync deletes it. */
@@ -202,7 +215,7 @@ export async function getMessage(uid: string, id: string): Promise<MessageView> 
     await db.update(messages).set({ seen: true }).where(eq(messages.id, id))
     m.seen = true
   }
-  const { ownerUid: _o, uidvalidity: _v, uid: _u, messageId: _m, fetchedAt: _f, processedAt: _p, removedAt: _r, ...rest } = m
+  const { ownerUid: _o, uidvalidity: _v, uid: _u, messageId: _m, fetchedAt: _f, processedAt: _p, removedAt: _r, refs: _x, ...rest } = m
   return iso(rest)
 }
 
@@ -217,9 +230,15 @@ export async function messageAction(uid: string, id: string, action: Action): Pr
 
 // ── Processing to zero ────────────────────────────────────────────────────────
 
-/** Sending somewhere (a task, the host's inbox), archiving, deleting, or keeping it here as dealt with. */
+/**
+ * Sending somewhere (a task, the host's inbox), filing as reference, putting it
+ * on the reading list (then deleting it from the mailbox), archiving, deleting,
+ * or keeping it here as dealt with.
+ */
 export type Decision =
   | { kind: 'send'; target: string; title?: string; when?: string; archive?: boolean }
+  | { kind: 'reference'; place: string; someday?: string }
+  | { kind: 'read' }
   | { kind: 'archive' }
   | { kind: 'trash' }
   | { kind: 'keep' }
@@ -248,6 +267,30 @@ async function decide(uid: string, m: MessageRow, d: Decision): Promise<string> 
     await db.update(messages).set({ processedAt: new Date() }).where(eq(messages.id, m.id))
     return target.label
   }
+  if (d.kind === 'reference') {
+    const ref = mailHost().reference
+    if (!ref) throw new AppError('There is nowhere to file references', 404)
+    const from = m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr
+    const { label } = await ref.put(uid, d.place, {
+      title: taskTitle(m.subject), body: bodyOf(m), from, date: m.sentAt ? m.sentAt.toISOString().slice(0, 10) : null,
+      someday: d.someday?.trim() || undefined,
+    })
+    await act(account, m, 'archive')
+    await removeLocal(m.id)
+    return `Filed under ${label}${d.someday?.trim() ? ', with a someday item' : ''}, and archived`
+  }
+  if (d.kind === 'read') {
+    const reading = mailHost().reading
+    if (!reading) throw new AppError('There is no reading list to send it to', 404)
+    await reading.put(uid, {
+      title: taskTitle(m.subject), from: m.fromName ? `${m.fromName} <${m.fromAddr}>` : m.fromAddr, date: m.sentAt,
+      html: m.htmlBody, text: m.textBody, messageId: m.messageId,
+    })
+    // Kept whole in Reading, so the mailbox no longer needs it.
+    await act(account, m, 'trash')
+    await removeLocal(m.id)
+    return 'On the reading list, and deleted from the mailbox'
+  }
   if (d.kind === 'keep') {
     await db.update(messages).set({ processedAt: new Date() }).where(eq(messages.id, m.id))
     return 'Kept'
@@ -269,11 +312,35 @@ export async function processMessage(uid: string, id: string, d: Decision, alway
   if (always && m.fromAddr) {
     await db.insert(rules).values({
       id: nanoid(), ownerUid: uid, fromMatch: m.fromAddr.toLowerCase(),
-      action: d.kind === 'send' ? `send:${d.target}` : d.kind, archive: d.kind === 'send' ? d.archive !== false : true,
+      // A rule files later mail under the same place, without the someday item: that was about this one.
+      action: d.kind === 'send' ? `send:${d.target}` : d.kind === 'reference' ? `reference:${d.place}` : d.kind,
+      archive: d.kind === 'send' ? d.archive !== false : true,
     })
     ruled = await applyRules(uid)
   }
   return { said, ruled }
+}
+
+/**
+ * The same decision for many emails at once (archive, delete, keep, read
+ * later, or mark read): one after another, since each is a change on the mail server. One
+ * that fails is reported and the rest go ahead.
+ */
+export async function processMany(uid: string, ids: unknown, d: Decision | { kind: 'seen' }): Promise<{ done: string[]; failed: { id: string; error: string }[] }> {
+  if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500 || !ids.every((x) => typeof x === 'string')) throw new AppError('ids: one to 500 emails')
+  if (!['archive', 'trash', 'keep', 'read', 'seen'].includes(d.kind)) throw new AppError('Many at once: archive, delete, keep, read later or mark read')
+  const done: string[] = []
+  const failed: { id: string; error: string }[] = []
+  for (const id of ids as string[]) {
+    try {
+      if (d.kind === 'seen') await messageAction(uid, id, 'seen')
+      else await decide(uid, await ownedMessage(uid, id), d as Decision)
+      done.push(id)
+    } catch (err) {
+      failed.push({ id, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+  return { done, failed }
 }
 
 export type RuleView = { id: string; fromMatch: string; subjectMatch: string; action: string; archive: boolean; applied: number }
@@ -289,7 +356,7 @@ export async function addRule(uid: string, body: Record<string, unknown>): Promi
   if (!fromMatch && !subjectMatch) throw new AppError('Say which sender or subject the rule is for')
   const action = typeof body.action === 'string' ? body.action : ''
   const targets = mailHost().send?.targets.map((t) => `send:${t.key}`) ?? []
-  if (!['archive', 'trash', 'keep', ...targets].includes(action)) throw new AppError('No such action')
+  if (!['archive', 'trash', 'keep', ...targets].includes(action) && !(action.startsWith('reference:') && mailHost().reference) && !(action === 'read' && mailHost().reading)) throw new AppError('No such action')
   await db.insert(rules).values({ id: nanoid(), ownerUid: uid, fromMatch, subjectMatch, action, archive: body.archive !== false })
   await applyRules(uid)
   return listRules(uid)
@@ -305,15 +372,37 @@ const matches = (r: RuleRow, m: MessageRow) =>
   (!r.subjectMatch || m.subject.toLowerCase().includes(r.subjectMatch))
 
 const decisionOf = (r: RuleRow): Decision =>
-  r.action.startsWith('send:') ? { kind: 'send', target: r.action.slice(5), archive: r.archive } : { kind: r.action as 'archive' | 'trash' | 'keep' }
+  r.action.startsWith('send:') ? { kind: 'send', target: r.action.slice(5), archive: r.archive }
+    : r.action.startsWith('reference:') ? { kind: 'reference', place: r.action.slice(10) }
+      : { kind: r.action as 'archive' | 'trash' | 'keep' | 'read' }
 
-/** Runs the owner's rules over the mail still to process: the pre-processing a sync ends with. */
+/**
+ * Sent to the reading address: the mailbox's own address with "+read" (for
+ * Gmail, you+read@gmail.com). Mail to it goes straight to the reading list, so
+ * forwarding an email or a link there is how to keep something to read.
+ */
+export const toReading = (m: MessageRow) => /\+read@/i.test(m.toAddrs)
+
+/**
+ * Runs the owner's rules over the mail still to process: the pre-processing a
+ * sync ends with. Mail to the reading address goes to the reading list first.
+ */
 export async function applyRules(uid: string): Promise<number> {
   const list = await db.select().from(rules).where(eq(rules.ownerUid, uid)).orderBy(asc(rules.createdAt))
-  if (!list.length) return 0
+  const reading = !!mailHost().reading
+  if (!list.length && !reading) return 0
   const waiting = await db.select().from(messages).where(and(eq(messages.ownerUid, uid), isNull(messages.processedAt), isNull(messages.removedAt))).orderBy(asc(messages.sentAt))
   let done = 0
   for (const m of waiting) {
+    if (reading && toReading(m)) {
+      try {
+        await decide(uid, m, { kind: 'read' })
+        done++
+      } catch (err) {
+        console.error('[mail] to reading', m.id, err instanceof Error ? err.message : err)
+      }
+      continue
+    }
     const r = list.find((x) => matches(x, m))
     if (!r) continue
     try {
@@ -331,4 +420,10 @@ export async function applyRules(uid: string): Promise<number> {
 export async function toProcess(uid: string): Promise<number> {
   const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(messages).where(and(eq(messages.ownerUid, uid), isNull(messages.processedAt), isNull(messages.removedAt)))
   return r?.n ?? 0
+}
+
+/** Where references can be filed, from the host; none when it keeps no references. */
+export async function referencePlaces(uid: string) {
+  const ref = mailHost().reference
+  return { places: ref ? await ref.places(uid) : [] }
 }

@@ -1,6 +1,6 @@
 /**
  * Remakes every Porcupin thumbnail on the server from the stored photo, and
- * puts back each pin's upright width and height. For thumbnails a browser's
+ * puts back each pin's upright width and height, and whether it is animated. For thumbnails a browser's
  * canvas spoiled (they came out as stripes) before the server made its own.
  *
  *   npx dotenv -e .env.local -- tsx scripts/rethumb-pins.ts
@@ -26,7 +26,7 @@ async function main() {
       continue
     }
     const key = await putImage(pin.owner_uid, made.thumb, 'image/jpeg')
-    await pool.query('UPDATE porcupin.pins SET thumb_key = $2, width = $3, height = $4 WHERE id = $1', [pin.id, key, made.width, made.height])
+    await pool.query('UPDATE porcupin.pins SET thumb_key = $2, width = $3, height = $4, animated = $5 WHERE id = $1', [pin.id, key, made.width, made.height, made.animated])
     await deleteImages([pin.thumb_key])
     done++
   }

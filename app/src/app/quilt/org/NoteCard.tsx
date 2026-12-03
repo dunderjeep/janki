@@ -5,6 +5,7 @@ import { useStore } from 'reactflow'
 import OrgText from './OrgText'
 import LinkedPins from '@/components/porcupin/LinkedPins'
 import type { OrgGraphNode } from './orgGraph'
+import { orgFilePath } from '@/lib/orgFileLink'
 
 export const CARD_W = 440
 /** Space between the dot and the card's edge, in screen pixels. */
@@ -25,12 +26,14 @@ type Body = { text: string; file: string }
  * the graph around it is most legible.
  */
 export default function NoteCard({
-  node, ringLabel, ringColor, known, onFollow, onClose, onSaved, onEditingChange, footer,
+  node, ringLabel, ringColor, known, fileNode, onFollow, onClose, onSaved, onEditingChange, footer,
 }: {
   node: OrgGraphNode
   ringLabel: string
   ringColor: string
   known: (id: string) => boolean
+  /** The file-level note at a path such as 'goals.org', for `file:` links. */
+  fileNode?: (path: string) => string | null
   onFollow: (id: string) => void
   onClose: () => void
   /** The text changed — links in it may have too. */
@@ -137,7 +140,8 @@ export default function NoteCard({
         {!body && !error && <div className="text-xs text-gray-400">Reading…</div>}
         {body && !editing && (
           body.text.trim()
-            ? <OrgText text={body.text} known={known} onFollow={onFollow} />
+            ? <OrgText text={body.text} known={known} onFollow={onFollow}
+                fileId={t => { const p = orgFilePath(t, body.file); return p && fileNode ? fileNode(p) : null }} />
             : <button onClick={() => setDraft('')} className="text-xs text-gray-400 italic hover:text-indigo-600">
                 Empty — write something
               </button>

@@ -9,9 +9,13 @@ import {
 import { purgeHeading, restoreHeading, setField, trashList } from '@/lib/chains/notesChains'
 import { followProjectRename, newDoc, projectDocs, taskDocs, unlistTaskDoc } from '@/lib/chains/docs'
 import { DOMAINS } from '@/lib/chains/domains'
+import { toWritingPrompt } from '@/lib/chains/prompts'
+import { noteInProject } from '@/lib/chains/projectNote'
 import { AGENDA_NOTES } from '@/lib/orgAgenda'
 import { searchHeadings } from 'notes/server'
 import { searchDoughExtras } from '@/lib/dough/search'
+import { addThought } from '@/lib/thinki/store'
+import { poCapture } from '@/lib/thinki/tools'
 
 export const dynamic = 'force-dynamic'
 
@@ -38,7 +42,7 @@ const text = (v: unknown, max: number, what: string): string => {
  * POST docs {place, project, title, task?}          a new doc in the project (listed on the task too)
  * DELETE docs {place, task, doc}                     take a doc off a task's list
  * POST inbox {title, detail?}       capture
- *      process {id, decision}       process an inbox item
+ *      process {id, decision}       process an inbox item (decision {kind:'prompt'} sends it to Scatterbrain's Writing prompts)
  *      snooze {place, id, until}    snooze any task (until: YYYY-MM-DD, or null to wake)
  *      review                       mark the weekly review done
  *      restore {id}                 put a deleted heading back
@@ -115,12 +119,22 @@ export async function POST(req: NextRequest, { params }: Ctx) {
     }
     const body = (await req.json().catch(() => ({}))) as Record<string, unknown>
     if (what === 'inbox') {
+      // "Po: …" goes to THINKi's hopper.
+      const po = typeof body.title === 'string' ? poCapture(body.title) : null
+      if (po) {
+        const { id } = await addThought(did, po, typeof body.detail === 'string' ? body.detail.slice(0, 5000) : undefined, 'capture')
+        return { id, thinki: true, ...(await inboxView(did, now())) }
+      }
       const id = await capture(did, text(body.title, 300, 'What it is'), typeof body.detail === 'string' ? body.detail.slice(0, 5000) : undefined)
       return { id, ...(await inboxView(did, now())) }
     }
     if (what === 'process') {
       const d = body.decision as Decision
       if (!d || typeof d !== 'object' || typeof d.kind !== 'string') throw new ChainError('decision is missing')
+      // A writing prompt goes to Scatterbrain, which is keyed by the account, not the notes.
+      if ((d.kind as string) === 'prompt') return toWritingPrompt(uid, did, text(body.id, 64, 'id'))
+      // A note inside a project: filed as reference on its page, like Mail's. Attachments are keyed by the account.
+      if (d.kind === 'note' && d.parent && d.place) return noteInProject(uid, did, text(body.id, 64, 'id'), text(d.place, 40, 'place'), text(d.parent, 64, 'project'))
       return processItem(did, text(body.id, 64, 'id'), d)
     }
     if (what === 'snooze') {

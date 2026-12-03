@@ -1,8 +1,14 @@
 import type { Metadata } from 'next'
 import AppGrid, { type AppTile } from '@/components/AppGrid'
+import HomeCapture from '@/components/home/HomeCapture'
 import { auth } from '@/auth'
 import { imageSrc } from '@/lib/porcupin/types'
 import { currentWork } from '@/lib/scatterbrain/store'
+import { db } from '@/db'
+import { homeTiles, type HomeTileRow } from '@/db/schema/janki'
+import { eq } from 'drizzle-orm'
+import { cookies } from 'next/headers'
+import { THEME_COOKIE, parsePrefs, themeFor } from '@/themes/list'
 
 export const metadata: Metadata = { title: 'Home' }
 
@@ -59,6 +65,33 @@ const APPS: AppTile[] = [
     tile: 'from-amber-500 to-stone-700',
   },
   {
+    href: '/org',
+    title: 'Org',
+    subtitle: 'Notes, as files',
+    description:
+      'All your org notes without the graph: search every title and line, edit any note as org text, and see what links to it and what it links to. A clicked link opens beside the note.',
+    glyph: '☰',
+    tile: 'from-teal-400 to-teal-700',
+  },
+  {
+    href: '/sketch',
+    title: 'Sketch',
+    subtitle: 'Drawings',
+    description:
+      'Draw with the Apple Pencil on the iPad, or a mouse anywhere: freehand ink with pressure, shapes, arrows, text and pasted pictures on an endless canvas. Saves as you draw, and each drawing has an image link to use elsewhere in janki.',
+    glyph: '✏️',
+    tile: 'from-fuchsia-400 to-purple-700',
+  },
+  {
+    href: '/site/cc',
+    title: 'Site',
+    subtitle: 'cliffordcoulter.com',
+    description:
+      'Your public homepage, as visitors see it, with an edit bar on top: change any section in place, switch between draft and published, and publish straight to cliffordcoulter.com. Edit layout there arranges the page: drag sections, put a drawing beside one, add Porcupin pictures and boards.',
+    glyph: '🌐',
+    tile: 'from-emerald-400 to-emerald-700',
+  },
+  {
     href: '/joblowski',
     title: 'Joblowski',
     subtitle: 'Job search',
@@ -86,6 +119,15 @@ const APPS: AppTile[] = [
     tile: 'from-teal-400 to-teal-700',
   },
   {
+    href: '/thinki',
+    title: 'THINKi',
+    subtitle: 'To · Lo · Po · So · Go',
+    description:
+      'A pipe for thinking, after Edward de Bono. What is on your mind waits in a hopper; drop one in and take it down the steps: where to, look around, possibilities, so what, go. CoRT tools, hats and shoes at each step, and the actions come out into Next.',
+    glyph: '🪜',
+    tile: 'from-red-500 to-blue-700',
+  },
+  {
     href: '/mail',
     title: 'Mail',
     subtitle: 'Your mailboxes',
@@ -95,9 +137,72 @@ const APPS: AppTile[] = [
     tile: 'from-blue-400 to-indigo-600',
   },
   {
+    href: '/reading',
+    title: 'Reading',
+    subtitle: 'Your reading list',
+    description:
+      'Things kept to read: emails sent over from Mail, PDFs, web pages, Markdown and text. A quiet reader in the type and colours you like, search through everything, and it remembers where you got to.',
+    glyph: '📖',
+    tile: 'from-amber-400 to-orange-600',
+  },
+  {
+    href: '/reading/books',
+    title: 'Dude Reads',
+    subtitle: 'What you have read',
+    description:
+      'A reading log of your own: what you are reading, want to read and have read, in covers, by year and month. Find a book in Open Library or the National Library and its cover comes with it; import the list you already keep.',
+    glyph: '📚',
+    tile: 'from-rose-400 to-amber-600',
+  },
+  {
+    href: '/watching',
+    title: 'Dude Watches',
+    subtitle: 'What you have watched',
+    description:
+      'Movies, series and specials: what you are watching, want to watch and have seen, in posters, by year and month. Search IMDb or paste any link (a review, a trailer, Letterboxd) and the poster comes with it; import the watch list you already keep.',
+    glyph: '🎬',
+    tile: 'from-violet-500 to-rose-600',
+  },
+  {
+    href: '/cyber',
+    title: 'Cyber',
+    subtitle: 'How attacks get stopped, and your own checks',
+    description:
+      'One map of how a managed detection and response company stops a phishing attack, played step by step and drilled from memory. The OWASP Top 10 placed on that map, and live checks of janki, your accounts and your laptop.',
+    glyph: '🛡️',
+    tile: 'from-sky-500 to-indigo-700',
+  },
+  {
+    href: '/gopher',
+    title: 'Gopher',
+    subtitle: 'The analyst’s desk',
+    description:
+      'Failing, stale and unchecked security checks become cases. Claude triages each one: real or noise, why, and what to do. You decide to fix it, accept the risk or call it a false positive, and every step is logged.',
+    glyph: '🐹',
+    tile: 'from-amber-500 to-rose-700',
+  },
+  {
+    href: '/wishlist',
+    title: 'Wishlist',
+    subtitle: 'What you want, and what to give',
+    description:
+      'Lists of things you want, or want to give someone in your contacts, cut into collections. Paste a link and its name, price and picture come with it; mark what has been bought and given.',
+    glyph: '🎁',
+    tile: 'from-rose-400 to-fuchsia-600',
+  },
+  {
+    href: '/sheets',
+    title: 'Sheets',
+    subtitle: 'Spreadsheets',
+    description:
+      'Workbooks with formulas, formatting and many sheets, kept in janki and saved as you type. Open an Excel, LibreOffice or CSV file to bring it in; export as .xlsx, .ods or .csv to take it out.',
+    glyph: '📊',
+    tile: 'from-lime-400 to-emerald-700',
+  },
+  {
     href: '/dough',
     title: 'Dough',
-    subtitle: 'Money fronts',
+    subtitle: 'Money projects',
     description:
       'Every way you are trying to make money, each with its chain of next actions and a signal of whether it is moving: applications from Joblowski, sales from Bokki, money in you type yourself.',
     glyph: '🥐',
@@ -152,6 +257,14 @@ const APPS: AppTile[] = [
     tile: 'from-sky-400 to-sky-700',
   },
   {
+    href: '/studio',
+    title: 'DunderJeep Studio',
+    subtitle: 'Games and kitchen toys',
+    description: 'Leopardy (a quiz board players join from their phones), Babble (a two-player word game), Food Pairing Lab, Culture Club and NaNoKingORamaThon. The games are open to guests with the link.',
+    glyph: '🐆',
+    tile: 'from-amber-400 to-orange-700',
+  },
+  {
     href: '/skanki',
     title: 'Skanki',
     subtitle: 'Coming soon',
@@ -171,14 +284,20 @@ async function scatterbrainTile(): Promise<AppTile> {
   const work = session?.user?.id ? await currentWork(session.user.id).catch(() => null) : null
   return {
     href: '/scatterbrain/open',
-    title: work?.title ?? 'Scatterbrain',
-    subtitle: work ? 'Scatterbrain · current work' : 'Writing',
-    description: work
-      ? `${work.logline || 'Pick up where you left off.'} ${work.wordCount.toLocaleString()} words so far.`
-      : 'A binder for all your scattered writing: acts, chapters and scenes, a pegboard view, characters with images, and any of your notes edited as Markdown.',
+    title: 'Scatterbrain',
+    subtitle: 'Writing',
+    description: 'A binder for all your scattered writing: acts, chapters and scenes, a pegboard view, characters with images, and any of your notes edited as Markdown.',
     glyph: '🌀',
-    image: work?.coverPinId ? imageSrc(work.coverPinId, 'thumb') : undefined,
     tile: 'from-fuchsia-400 to-purple-700',
+    // The work being written wins over the tile's own wording, and over yours.
+    live: work
+      ? {
+          title: work.title,
+          subtitle: 'Scatterbrain · current work',
+          description: `${work.logline || 'Pick up where you left off.'} ${work.wordCount.toLocaleString()} words so far.`,
+          ...(work.coverPinId ? { image: imageSrc(work.coverPinId, 'thumb') } : {}),
+        }
+      : undefined,
   }
 }
 
@@ -201,12 +320,23 @@ function extraTiles(): AppTile[] {
   }
 }
 
+/** Your own wording and pictures for tiles, and your placeholder tiles. */
+async function yourTiles(): Promise<HomeTileRow[]> {
+  const uid = (await auth())?.user?.id
+  if (!uid) return []
+  return db.select().from(homeTiles).where(eq(homeTiles.ownerUid, uid)).orderBy(homeTiles.createdAt).catch(() => [])
+}
+
 export default async function HomePage() {
   // Each app's latest item and waiting count come after, from /api/dashboard, so the screen never waits on them.
-  const apps = [await scatterbrainTile(), ...APPS, ...extraTiles()]
+  const [scatterbrain, edits, jar, session] = await Promise.all([scatterbrainTile(), yourTiles(), cookies(), auth()])
+  // Cassette turns the grid into a device, wider so every key fits on a screen or two.
+  // On a desktop both use the whole width of the window.
+  const cassette = themeFor(parsePrefs(jar.get(THEME_COOKIE)?.value), '/') === 'cassette'
+  const apps = [scatterbrain, ...APPS, ...extraTiles()]
   return (
-    <div className="max-w-4xl mx-auto px-6 py-10">
-      <AppGrid apps={apps} />
+    <div className={cassette ? 'max-w-[1600px] lg:max-w-none mx-auto px-3 sm:px-6 lg:px-10 py-4 sm:py-6' : 'max-w-4xl lg:max-w-none mx-auto px-6 lg:px-10 py-10'}>
+      <AppGrid lead={session?.user?.id ? <HomeCapture /> : undefined} cassette={cassette} apps={apps} edits={edits.map((e) => ({ href: e.href, title: e.title, subtitle: e.subtitle, description: e.description, glyph: e.glyph, image: e.image, tile: e.tile, link: e.link, placeholder: e.placeholder }))} />
     </div>
   )
 }

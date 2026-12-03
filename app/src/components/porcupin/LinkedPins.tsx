@@ -23,9 +23,9 @@ export default function LinkedPins({ graph, nodeId, className = '' }: { graph: G
     <div className={className}>
       <div className="flex gap-1.5 overflow-x-auto">
         {pins.map((p) => (
-          <Link key={p.id} href={`/porcupin?pin=${encodeURIComponent(p.id)}`} title={p.title ?? p.filename} className="shrink-0">
+          <Link key={p.id} href={`/porcupin?pin=${encodeURIComponent(p.id)}`} title={p.nsfw ? 'NSFW' : (p.title ?? p.filename)} className="shrink-0 overflow-hidden rounded-md">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={imageSrc(p.id, 'thumb')} alt={p.title ?? p.filename} className="h-14 w-14 rounded-md object-cover" />
+            <img src={imageSrc(p.id, 'thumb')} alt={p.title ?? p.filename} className={`h-14 w-14 rounded-md object-cover ${p.nsfw ? 'blur-md' : ''}`} />
           </Link>
         ))}
       </div>

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { and, asc, desc, eq, ilike, inArray, ne, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, ilike, inArray, isNull, ne, sql } from 'drizzle-orm'
 import { db } from '@/db'
 import { graphNodes } from '@/db/schema/janki'
 import {
@@ -9,9 +9,10 @@ import {
   porcupinPins as pins,
   type PorcupinPin,
 } from '@/db/schema/porcupin'
+import { sitesPublishedPins } from '@/db/schema/sites'
 import { findNodes } from 'notes/server'
 import { didForUser } from '@/lib/notesHost'
-import { deleteImages, makeThumb, MAX_IMAGE_BYTES, putImage, sniffImageType } from './images'
+import { deleteImages, makeOriginal, makeThumb, MAX_IMAGE_BYTES, putImage, sniffImageType } from './images'
 import type { BoardView, GraphName, LinkedPin, PinLink, PinView } from './types'
 
 /** A refusal whose message is meant for the person, with its HTTP status. */
@@ -47,6 +48,8 @@ async function toViews(rows: PorcupinPin[]): Promise<PinView[]> {
     title: r.title,
     description: r.description,
     sourceUrl: r.sourceUrl,
+    nsfw: r.nsfw,
+    animated: r.animated,
     createdAt: r.createdAt.toISOString(),
     boardIds: boardsOf.get(r.id) ?? [],
     links: linksOf.get(r.id) ?? [],
@@ -71,6 +74,11 @@ async function assertBoard(uid: string, boardId: string): Promise<void> {
   if (!board) throw notFound()
 }
 
+/** Marks the pin as the one last worked on, which the home tile shows. */
+async function touch(pinId: string): Promise<void> {
+  await db.update(pins).set({ updatedAt: new Date() }).where(eq(pins.id, pinId))
+}
+
 async function addToBoard(pinId: string, boardId: string): Promise<void> {
   await db.insert(pinBoards).values({ pinId, boardId }).onConflictDoNothing()
 }
@@ -92,6 +100,13 @@ export async function getPinFile(uid: string, id: string) {
   return getRow(uid, id)
 }
 
+/** What duplicates are found by: the bytes' SHA-256, or of bytes plus a salt. */
+function pinHash(bytes: Buffer, salt?: string): string {
+  const h = createHash('sha256').update(bytes)
+  if (salt) h.update(`\0${salt}`)
+  return h.digest('hex')
+}
+
 /** A pin's stored photo and thumbnail come from the same upload. */
 export async function createPin(
   uid: string,
@@ -104,6 +119,12 @@ export async function createPin(
     boardId: string | null
     sourceUrl: string | null
     title: string | null
+    /**
+     * Mixed into the duplicate check. Sketch passes its drawing's id, so a
+     * drawing's pin is its own even when another pin has the same picture
+     * (two identical drawings must not share, and then fight over, one pin).
+     */
+    hashSalt?: string
   },
 ): Promise<{ pin: PinView; duplicate: boolean }> {
   if (input.bytes.length > MAX_IMAGE_BYTES) throw new PorcupinError('larger than 40 MB')
@@ -111,7 +132,7 @@ export async function createPin(
   if (!contentType) throw new PorcupinError('not a JPEG, PNG, GIF, WebP or AVIF image', 415)
   if (input.boardId) await assertBoard(uid, input.boardId)
 
-  const sha256 = createHash('sha256').update(input.bytes).digest('hex')
+  const sha256 = pinHash(input.bytes, input.hashSalt)
   const finish = async (pinId: string, duplicate: boolean) => {
     if (input.boardId) await addToBoard(pinId, input.boardId)
     return { pin: await getView(uid, pinId), duplicate }
@@ -127,7 +148,9 @@ export async function createPin(
   const made = await makeThumb(input.bytes)
   const thumb = made?.thumb ?? input.thumb
   const thumbType = thumb && sniffImageType(thumb)
-  const storageKey = await putImage(uid, input.bytes, contentType)
+  // The duplicate check above is on the bytes as uploaded; what is kept is the smaller copy.
+  const original = await makeOriginal(input.bytes, contentType)
+  const storageKey = await putImage(uid, original.bytes, original.contentType)
   const thumbKey = thumbType ? await putImage(uid, thumb!, thumbType) : null
 
   const [created] = await db
@@ -136,12 +159,13 @@ export async function createPin(
       ownerUid: uid,
       storageKey,
       thumbKey,
-      filename: input.filename.slice(0, 255),
-      contentType,
-      sizeBytes: input.bytes.length,
+      filename: renamed(input.filename, contentType, original.contentType).slice(0, 255),
+      contentType: original.contentType,
+      sizeBytes: original.bytes.length,
       sha256,
-      width: made?.width ?? input.width,
-      height: made?.height ?? input.height,
+      width: original.width ?? made?.width ?? input.width,
+      height: original.height ?? made?.height ?? input.height,
+      animated: made?.animated ?? false,
       sourceUrl: input.sourceUrl,
       title: input.title,
     })
@@ -169,13 +193,17 @@ function cleanText(value: unknown, max: number, field: string): string | null {
 export async function updatePin(
   uid: string,
   id: string,
-  patch: { title?: unknown; description?: unknown; addBoard?: unknown; removeBoard?: unknown },
+  patch: { title?: unknown; description?: unknown; nsfw?: unknown; addBoard?: unknown; removeBoard?: unknown },
 ): Promise<PinView> {
   await getRow(uid, id)
 
-  const fields: { title?: string | null; description?: string | null } = {}
+  const fields: { title?: string | null; description?: string | null; nsfw?: boolean } = {}
   if (patch.title !== undefined) fields.title = cleanText(patch.title, 200, 'Title')
   if (patch.description !== undefined) fields.description = cleanText(patch.description, 5000, 'Description')
+  if (patch.nsfw !== undefined) {
+    if (typeof patch.nsfw !== 'boolean') throw new PorcupinError('nsfw must be true or false')
+    fields.nsfw = patch.nsfw
+  }
   if (Object.keys(fields).length > 0) {
     await db.update(pins).set({ ...fields, updatedAt: new Date() }).where(eq(pins.id, id))
   }
@@ -183,15 +211,22 @@ export async function updatePin(
   if (typeof patch.addBoard === 'string') {
     await assertBoard(uid, patch.addBoard)
     await addToBoard(id, patch.addBoard)
+    await touch(id)
   }
   if (typeof patch.removeBoard === 'string') {
     await db.delete(pinBoards).where(and(eq(pinBoards.pinId, id), eq(pinBoards.boardId, patch.removeBoard)))
+    await touch(id)
   }
   return getView(uid, id)
 }
 
 export async function deletePin(uid: string, id: string): Promise<void> {
   const row = await getRow(uid, id)
+  // A deleted pin leaves the gallery too (its frozen copies stay, withdrawn).
+  await db
+    .update(sitesPublishedPins)
+    .set({ withdrawnAt: new Date() })
+    .where(and(eq(sitesPublishedPins.ownerUid, uid), eq(sitesPublishedPins.pinId, id), isNull(sitesPublishedPins.withdrawnAt)))
   await db.delete(pins).where(eq(pins.id, id))
   await deleteImages([row.storageKey, row.thumbKey])
 }
@@ -227,6 +262,19 @@ export async function createBoard(uid: string, rawName: unknown): Promise<BoardV
     .values({ ownerUid: uid, name })
     .returning({ id: boards.id, name: boards.name })
   return board
+}
+
+/**
+ * The project with this name (any case), made if there is none. A Next or
+ * Dough project's page files its pasted photos here, under its own name.
+ */
+export async function ensureBoard(uid: string, rawName: unknown): Promise<BoardView> {
+  const name = boardName(typeof rawName === 'string' ? rawName.trim().slice(0, 60) : rawName)
+  const [found] = await db
+    .select({ id: boards.id, name: boards.name })
+    .from(boards)
+    .where(and(eq(boards.ownerUid, uid), eq(sql`lower(${boards.name})`, name.toLowerCase())))
+  return found ?? createBoard(uid, name)
 }
 
 export async function renameBoard(uid: string, id: string, rawName: unknown): Promise<BoardView> {
@@ -274,6 +322,7 @@ export async function linkPin(
   }
 
   await db.insert(pinLinks).values({ pinId, graph, nodeId, nodeLabel: label }).onConflictDoNothing()
+  await touch(pinId)
   return getView(uid, pinId)
 }
 
@@ -282,12 +331,13 @@ export async function unlinkPin(uid: string, pinId: string, rawGraph: unknown, n
   await db
     .delete(pinLinks)
     .where(and(eq(pinLinks.pinId, pinId), eq(pinLinks.graph, graphName(rawGraph)), eq(pinLinks.nodeId, nodeId)))
+  await touch(pinId)
   return getView(uid, pinId)
 }
 
 export async function pinsForNode(uid: string, rawGraph: unknown, nodeId: string): Promise<LinkedPin[]> {
   return db
-    .select({ id: pins.id, title: pins.title, filename: pins.filename })
+    .select({ id: pins.id, title: pins.title, filename: pins.filename, nsfw: pins.nsfw })
     .from(pinLinks)
     .innerJoin(pins, eq(pins.id, pinLinks.pinId))
     .where(and(eq(pins.ownerUid, uid), eq(pinLinks.graph, graphName(rawGraph)), eq(pinLinks.nodeId, nodeId)))
@@ -343,4 +393,50 @@ export async function searchNodes(uid: string, q: string): Promise<{ hits: NodeH
   } catch {
     return { hits: quilt.sort(closeness), focusAvailable: false }
   }
+}
+
+/** The upload's name with the extension of what was stored, when that changed (photo.png kept as JPEG is photo.jpg). */
+function renamed(filename: string, from: string, to: string): string {
+  if (from === to) return filename
+  const ext = to === 'image/png' ? '.png' : '.jpg'
+  const dot = /\.[a-z0-9]{2,5}$/i
+  return dot.test(filename) ? filename.replace(dot, ext) : filename + ext
+}
+
+/**
+ * Swaps a pin's picture for new bytes, keeping everything else about it
+ * (title, projects, links, where it hangs in Scatterbrain). Used by Sketch,
+ * whose pins are re-rendered each time the drawing is saved.
+ */
+export async function replacePinImage(uid: string, id: string, bytes: Buffer, hashSalt?: string): Promise<void> {
+  const row = await getRow(uid, id)
+  const contentType = sniffImageType(bytes)
+  if (!contentType) throw new PorcupinError('not a JPEG, PNG, GIF, WebP or AVIF image', 415)
+  const sha256 = pinHash(bytes, hashSalt)
+  if (sha256 === row.sha256) return
+
+  const made = await makeThumb(bytes)
+  const original = await makeOriginal(bytes, contentType)
+  const storageKey = await putImage(uid, original.bytes, original.contentType)
+  const thumbKey = made ? await putImage(uid, made.thumb, 'image/jpeg') : null
+  try {
+    await db
+      .update(pins)
+      .set({
+        storageKey, thumbKey, contentType: original.contentType, sha256, sizeBytes: original.bytes.length,
+        filename: renamed(row.filename, contentType, original.contentType).slice(0, 255),
+        width: original.width ?? made?.width ?? row.width, height: original.height ?? made?.height ?? row.height, updatedAt: new Date(),
+      })
+      .where(eq(pins.id, id))
+  } catch (err) {
+    // Another pin already has exactly these bytes; keep the old picture.
+    await deleteImages([storageKey, thumbKey])
+    throw err
+  }
+  await deleteImages([row.storageKey, row.thumbKey])
+}
+
+/** One pin as the board shows it. */
+export function pinView(uid: string, id: string): Promise<PinView> {
+  return getView(uid, id)
 }

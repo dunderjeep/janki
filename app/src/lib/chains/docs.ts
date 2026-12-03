@@ -13,6 +13,7 @@ import { getProperty, noteAt, setProperty, updateNoteAt, type Heading } from 'no
 import { db } from '@/db'
 import { sbItems as items, sbWorks as works } from '@/db/schema/scatterbrain'
 import { createItem, createWork, updateWork } from '@/lib/scatterbrain/store'
+import { sitesOfDocs, type SitePub } from '@/lib/sites/copy'
 import { didForUser } from '@/lib/notesHost'
 import { DOMAINS } from './domains'
 import { ChainError } from './errors'
@@ -21,7 +22,8 @@ import { pathOf } from './gtd'
 const WORK = 'DOCS_WORK'
 const ON_TASK = 'DOCS'
 
-export type DocInfo = { id: string; workId: string; title: string; words: number; updatedAt: string }
+/** `sites`: where the doc is the published site copy now (lib/sites/SITE-COPY.md). */
+export type DocInfo = { id: string; workId: string; title: string; words: number; updatedAt: string; sites?: SitePub[] }
 
 const byChainId = (hs: Heading[], id: string) => hs.find((h) => getProperty(h, 'CHAIN_ID') === id)
 
@@ -48,7 +50,8 @@ async function docsIn(uid: string, where: { workId?: string; ids?: string[] }): 
     .innerJoin(works, eq(works.id, items.workId))
     .where(and(eq(works.ownerUid, uid), where.workId ? eq(items.workId, where.workId) : inArray(items.id, where.ids!)))
     .orderBy(items.position)
-  return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString() }))
+  const sites = await sitesOfDocs(uid, rows.map((r) => r.id))
+  return rows.map((r) => ({ ...r, updatedAt: r.updatedAt.toISOString(), sites: sites.get(r.id) ?? [] }))
 }
 
 /** A project's docs: everything in its docs work. */

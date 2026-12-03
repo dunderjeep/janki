@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { NotePanels } from '@/components/org/NotePanels'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { auth } from '@/auth'
@@ -26,5 +27,5 @@ export default async function NextPage() {
       </div>
     )
   }
-  return <NextApp initial={await overallView(session!.user.id)} />
+  return <NotePanels><NextApp initial={await overallView(session!.user.id)} /></NotePanels>
 }

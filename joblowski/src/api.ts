@@ -26,6 +26,7 @@ import {
   restoreBoards, revisionBody, saveDocument, saveVersion, tailorDocument, unparkApplication, updateApplication, updateBoard,
 } from './lib/store'
 import { suggestSearches } from './lib/suggest'
+import { peekListing } from './lib/peek'
 import { describeFilters, type DocKind, type DocStyle } from './lib/types'
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
@@ -51,6 +52,7 @@ const routes: [Method, string, Handler][] = [
     throw new JoblowskiError('Unknown action')
   }],
   ['POST', 'search', async ({ uid, body }) => search(uid, readQuery(await body()))],
+  ['GET', 'peek/:id', async ({ p }) => peekListing(p.id)],
   ['GET', 'saved', async ({ uid }) => ({ saved: await listSaved(uid) })],
   ['POST', 'saved', async ({ uid, body }) => {
     const b = await body()

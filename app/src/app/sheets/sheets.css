@@ -1,0 +1,4 @@
+/* Univer's own chrome (toolbar, menus, formula bar) in the theme's typefaces.
+   The grid itself is a canvas and keeps each cell's font. */
+[data-sheets="univer"] { font-family: var(--theme-sans, inherit); }
+[data-theme^="terminal"] [data-sheets="univer"] { text-shadow: none; }

@@ -6,7 +6,7 @@
  *   pin_boards  which projects a pin is in
  *   pin_links   the Focus or Quilt graph nodes a pin is about
  */
-import { pgSchema, text, integer, timestamp, index, unique, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core'
+import { pgSchema, text, integer, boolean, timestamp, index, unique, uniqueIndex, primaryKey } from 'drizzle-orm/pg-core'
 import { sql } from 'drizzle-orm'
 import { nanoid } from 'nanoid'
 
@@ -39,6 +39,10 @@ export const porcupinPins = porcupin.table(
     title: text('title'),
     description: text('description'),
     sourceUrl: text('source_url'),
+    /** Blurred on the board until shown. */
+    nsfw: boolean('nsfw').notNull().default(false),
+    /** More than one frame: the board shows the file, not the still thumbnail. */
+    animated: boolean('animated').notNull().default(false),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },

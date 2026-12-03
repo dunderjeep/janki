@@ -102,30 +102,78 @@ function firstImageSrc(html: string): string | null {
   return new DOMParser().parseFromString(html, 'text/html').querySelector('img')?.getAttribute('src') ?? null
 }
 
-export type Intake = { files: File[]; urls: string[]; source: string | null; rejected: number }
+export type Intake = {
+  files: File[]
+  urls: string[]
+  source: string | null
+  rejected: number
+  /** The file to pin if the one URL cannot be fetched (see `isAnimatedUrl`). */
+  fallback: File | null
+  /** Why nothing could be taken, when something picture-like was there. */
+  missed: string | null
+}
+
+/**
+ * The image files carried. `files` is the usual list, but some browsers leave it
+ * empty on paste and offer the picture only as an item.
+ */
+function carriedFiles(data: DataTransfer): File[] {
+  const listed = Array.from(data.files ?? [])
+  if (listed.length > 0) return listed
+  return Array.from(data.items ?? [])
+    .filter((i) => i.kind === 'file')
+    .map((i) => i.getAsFile())
+    .filter((f): f is File => f !== null)
+}
+
+/**
+ * A link that is probably an animation. Copying one puts only a still PNG of its
+ * first frame on the clipboard, so the link itself is fetched instead.
+ */
+function isAnimatedUrl(link: string): boolean {
+  try {
+    const url = new URL(link)
+    return /\.gifv?$/i.test(url.pathname) || /(^|\.)(giphy|tenor)\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
+}
 
 /**
  * What a drop or a paste carries, read in order of how directly it is the image:
  * the file itself, then the picture in the dragged HTML (which, for an image
  * inside a link, is what you meant rather than the link), then a bare URL.
  * A YouTube link comes before all of those: dragging a video off YouTube also
- * carries its thumbnail, and the video is what was meant.
+ * carries its thumbnail, and the video is what was meant. So does a GIF's
+ * address, because the file that comes with it is a still.
  */
 export function readTransfer(data: DataTransfer): Intake {
-  const all = Array.from(data.files)
+  const all = carriedFiles(data)
   const files = all.filter((f) => f.type.startsWith('image/'))
   const src = firstImageSrc(data.getData('text/html'))
   const listed = webUrls(data.getData('text/uri-list'))
   const urls = listed.length > 0 ? listed : webUrls(data.getData('text/plain'))
   const webSrc = src && webUrls(src).length === 1 ? src : null
+  const none = { files: [], urls: [], source: null, rejected: 0, fallback: null, missed: null }
 
   const videos = urls.filter((u) => youtubeId(u))
-  if (videos.length > 0) return { files: [], urls: videos, source: null, rejected: 0 }
+  if (videos.length > 0) return { ...none, urls: videos }
+
+  const animated = webSrc && isAnimatedUrl(webSrc) ? webSrc : urls.length === 1 && isAnimatedUrl(urls[0]) ? urls[0] : null
+  if (animated && files.length <= 1) return { ...none, urls: [animated], fallback: files[0] ?? null }
 
   if (files.length > 0) {
-    return { files, urls: [], source: files.length === 1 ? (webSrc ?? urls[0] ?? null) : null, rejected: all.length - files.length }
+    return { ...none, files, source: files.length === 1 ? (webSrc ?? urls[0] ?? null) : null, rejected: all.length - files.length }
   }
-  if (all.length > 0) return { files: [], urls: [], source: null, rejected: all.length }
-  if (webSrc || src?.startsWith('data:image/')) return { files: [], urls: [src!], source: null, rejected: 0 }
-  return { files: [], urls, source: null, rejected: 0 }
+  if (all.length > 0) return { ...none, rejected: all.length }
+  if (webSrc || src?.startsWith('data:image/')) return { ...none, urls: [src!] }
+  if (urls.length > 0) return { ...none, urls }
+  if (src) {
+    const shown = src.length > 60 ? `${src.slice(0, 57)}…` : src
+    return {
+      ...none,
+      missed: `That paste had a picture but not its file, and its address (${shown}) cannot be fetched. Right-click the image and use Copy Image, or save it and drop the file here.`,
+    }
+  }
+  return none
 }

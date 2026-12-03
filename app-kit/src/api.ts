@@ -29,7 +29,19 @@ export type RouteContext = {
   body: () => Promise<Record<string, unknown>>
 }
 
-export type Route = [Method, string, (c: RouteContext) => Promise<Response | object>]
+/**
+ * `open: true` lets someone who is not signed in call the route: `uid` is then
+ * whatever the `guest` option of createApi makes of the request (a party game's
+ * players, say), and the route is refused if it makes nothing.
+ */
+export type RouteOptions = { open?: boolean }
+
+export type Route = [Method, string, (c: RouteContext) => Promise<Response | object>, RouteOptions?]
+
+export type ApiOptions = {
+  /** Who an unsigned caller is, for `open` routes. Return null to refuse. */
+  guest?: (req: NextRequest) => string | null
+}
 
 /** Matches 'notes/:rkey/org' against ['notes', 'abc', 'org']. */
 function match(pattern: string, parts: string[]): Record<string, string> | null {
@@ -46,23 +58,23 @@ function match(pattern: string, parts: string[]): Record<string, string> | null 
 type RouteParams = { params: Promise<{ path?: string[] }> }
 
 /** The five method handlers for a route table. `name` prefixes server logs. */
-export function createApi(name: string, host: () => BaseHost, routes: Route[]) {
+export function createApi(name: string, host: () => BaseHost, routes: Route[], options: ApiOptions = {}) {
   const handler = (method: Method) => async (req: NextRequest, { params }: RouteParams): Promise<Response> => {
     const parts = ((await params).path ?? []).map(decodeURIComponent)
-    let found: { run: Route[2]; p: Record<string, string> } | null = null
+    let found: { run: Route[2]; p: Record<string, string>; open: boolean } | null = null
     let pathKnown = false
-    for (const [m, pattern, run] of routes) {
+    for (const [m, pattern, run, opts] of routes) {
       const p = match(pattern, parts)
       if (!p) continue
       pathKnown = true
       if (m === method) {
-        found = { run, p }
+        found = { run, p, open: opts?.open === true }
         break
       }
     }
     if (!found) return NextResponse.json({ error: pathKnown ? 'Method not allowed' : 'Not found' }, { status: pathKnown ? 405 : 404 })
 
-    const uid = await host().userId()
+    const uid = (await host().userId()) ?? (found.open && options.guest ? options.guest(req) : null)
     if (!uid) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
     try {
       const body = async () => {

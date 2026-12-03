@@ -805,3 +805,34 @@ export const quiltPositions = janki.table(
     primaryKey({ columns: [t.ownerUid, t.orgId] }),
   ],
 )
+
+// ─── Home screen tiles ───────────────────────────────────────────────────────
+//
+// Your own wording and picture for an app's tile on the home screen, by the
+// tile's href, and placeholder tiles for apps not built yet (href
+// "placeholder:<id>"). A null field keeps the app's own. What an app shows
+// live (Scatterbrain's current work, a cover image) still wins over these.
+export const homeTiles = janki.table(
+  'home_tiles',
+  {
+    ownerUid:    text('owner_uid').notNull(),
+    href:        text('href').notNull(),
+    title:       text('title'),
+    subtitle:    text('subtitle'),
+    description: text('description'),
+    glyph:       text('glyph'),
+    /** A URL, or a small data: URL of a picture uploaded from the edit dialog. */
+    image:       text('image'),
+    /** One of the gradient classes AppGrid offers. */
+    tile:        text('tile'),
+    /** Where a placeholder goes when clicked, once it has somewhere to go. */
+    link:        text('link'),
+    placeholder: boolean('placeholder').notNull().default(false),
+    createdAt:   timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt:   timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.ownerUid, t.href] }),
+  ],
+)
+export type HomeTileRow = typeof homeTiles.$inferSelect

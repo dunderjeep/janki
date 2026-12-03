@@ -12,6 +12,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent
 import { imageSrc, youtubeId, type BoardView, type PinView } from '@/lib/porcupin/types'
 import { api, jsonBody, readTransfer, uploadFile, uploadUrl, type UploadResult } from './intake'
 import PinModal from './PinModal'
+import SketchPicker, { pinFromSketch } from '../sketch/SketchPicker'
 
 const PIN_TYPE = 'application/x-porcupin-pin'
 const ALL = 'all'
@@ -20,6 +21,7 @@ const COLUMN_MIN = 236
 const GAP = 16
 const MAX_RATIO = 2.5
 const CONCURRENT_UPLOADS = 3
+const SHOW_NSFW_KEY = 'porcupin.showNsfw'
 
 const SORTS = [
   { value: 'recent', label: 'Most recent' },
@@ -35,6 +37,7 @@ function matches(pin: PinView, tokens: string[], boardName: Map<string, string>)
   if (tokens.length === 0) return true
   const haystack = [
     pin.title, pin.description, pin.filename, pin.sourceUrl,
+    pin.nsfw ? 'nsfw' : '', pin.animated ? 'gif' : '',
     ...pin.links.map((l) => l.label),
     ...pin.boardIds.map((id) => boardName.get(id)),
   ].join(' ').toLowerCase()
@@ -80,8 +83,28 @@ export default function PorcupinBoard({
   const [notes, setNotes] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
   const [naming, setNaming] = useState<'new' | 'rename' | null>(null)
+  const [sketching, setSketching] = useState(false)
   const [limit, setLimit] = useState(PAGE)
   const [columnCount, setColumnCount] = useState(5)
+  const [showNsfw, setShowNsfw] = useState(false)
+  /** A pin to point out: the one a duplicate upload turned out to be. */
+  const [flashId, setFlashId] = useState<string | null>(null)
+  useEffect(() => {
+    if (!flashId) return
+    document.querySelector(`[data-pin-id="${CSS.escape(flashId)}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    const t = setTimeout(() => setFlashId(null), 2500)
+    return () => clearTimeout(t)
+  }, [flashId])
+
+  // Remembered in this browser only: another device starts with NSFW blurred.
+  useEffect(() => {
+    try { setShowNsfw(localStorage.getItem(SHOW_NSFW_KEY) === '1') } catch {}
+  }, [])
+  const toggleNsfw = () => {
+    const next = !showNsfw
+    setShowNsfw(next)
+    try { localStorage.setItem(SHOW_NSFW_KEY, next ? '1' : '0') } catch {}
+  }
 
   // Opened after mount, because the photo view shows a date in the browser's
   // locale and the server cannot render that the same way.
@@ -112,7 +135,10 @@ export default function PorcupinBoard({
         try {
           const { pin, duplicate } = await job.run()
           mergePin(pin)
-          if (duplicate) note(`${job.name} was already here, so no second copy was made.`)
+          if (duplicate) {
+            note(`${pin.title ?? job.name} is already on the board (highlighted), so no second copy was made. If you meant a different picture, the clipboard still held the old one: copy it again.`)
+            setFlashId(pin.id)
+          }
         } catch (err) {
           note(`${job.name}: ${(err as Error).message}`)
         } finally {
@@ -127,17 +153,25 @@ export default function PorcupinBoard({
 
   /** `quiet` is for paste, where ordinary text on the clipboard is not a mistake. */
   const receive = useCallback((data: DataTransfer, boardId: string | null, quiet = false) => {
-    const { files, urls, source, rejected } = readTransfer(data)
+    const { files, urls, source, rejected, fallback, missed } = readTransfer(data)
     if (rejected > 0) note(`${rejected} file${rejected === 1 ? ' was' : 's were'} skipped: only images can be pinned.`)
     if (files.length === 0 && urls.length === 0) {
-      if (!quiet && rejected === 0) note('That had no image or link in it.')
+      const types = Array.from(data.types ?? [])
+      if (missed) note(missed)
+      else if (!quiet && rejected === 0) note('That had no image or link in it.')
+      // A paste of something picture-like that still gave nothing says what it carried.
+      else if (quiet && rejected === 0 && types.some((t) => t === 'Files' || t === 'text/html')) {
+        note(`Nothing in that paste could be pinned. It carried: ${types.join(', ')}.`)
+      }
       return
     }
     void runJobs([
       ...files.map((f) => ({ name: f.name, run: () => uploadFile(f, boardId, source) })),
       ...urls.map((u) => ({
         name: u.startsWith('data:') ? 'Pasted image' : new URL(u).hostname,
-        run: () => uploadUrl(u, boardId),
+        // A GIF's address is tried first; if its site will not hand it over,
+        // the still that came with it is better than nothing.
+        run: () => (fallback ? uploadUrl(u, boardId).catch(() => uploadFile(fallback, boardId, u)) : uploadUrl(u, boardId)),
       })),
     ])
   }, [note, runJobs])
@@ -162,8 +196,16 @@ export default function PorcupinBoard({
       receive(e.dataTransfer, target())
     }
     const onPaste = (e: ClipboardEvent) => {
-      if (isEditable(e.target) || !e.clipboardData) return
-      receive(e.clipboardData, target(), true)
+      const data = e.clipboardData
+      if (!data) return
+      // In a field, words are pasted as words. A picture with no words has
+      // nowhere to go there, so it is pinned all the same.
+      if (isEditable(e.target)) {
+        const pictureOnly = data.getData('text/plain') === '' && Array.from(data.items ?? []).some((i) => i.kind === 'file')
+        if (!pictureOnly) return
+        e.preventDefault()
+      }
+      receive(data, target(), true)
     }
     window.addEventListener('dragenter', onEnter)
     window.addEventListener('dragleave', onLeave)
@@ -330,6 +372,13 @@ export default function PorcupinBoard({
             {SORTS.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
         </label>
+        {pins.some((p) => p.nsfw) && (
+          <button onClick={toggleNsfw} aria-pressed={showNsfw}
+            title={showNsfw ? 'Blur the pins marked NSFW again' : 'Show the pins marked NSFW without the blur'}
+            className={`rounded-lg border px-2.5 py-1.5 text-sm ${showNsfw ? 'border-rose-300 bg-rose-50 text-rose-900' : 'border-gray-200 text-gray-600 hover:border-gray-400'}`}>
+            {showNsfw ? 'NSFW shown' : 'NSFW blurred'}
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap items-center gap-2 mb-5">
@@ -355,6 +404,11 @@ export default function PorcupinBoard({
             + New project
           </button>
         )}
+        <button onClick={() => setSketching(true)}
+          title="Put a drawing from Sketch on the board; it stays in step as you keep drawing"
+          className="rounded-full border border-gray-300 px-3 py-1.5 text-sm text-gray-600 hover:border-amber-500 hover:text-amber-800">
+          ✎ From Sketch
+        </button>
         {activeName && naming === null && (
           <span className="ml-1 flex gap-3 text-xs text-gray-500">
             <button className="hover:text-gray-900" onClick={() => setNaming('rename')}>Rename</button>
@@ -362,6 +416,20 @@ export default function PorcupinBoard({
           </span>
         )}
       </div>
+
+      {sketching && (
+        <SketchPicker
+          onClose={() => setSketching(false)}
+          onPick={async (drawingId) => {
+            setSketching(false)
+            try {
+              mergePin(await pinFromSketch(drawingId, activeRef.current === ALL ? null : activeRef.current))
+            } catch (err) {
+              note((err as Error).message)
+            }
+          }}
+        />
+      )}
 
       {notes.length > 0 && (
         <div className="mb-4 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-950">
@@ -402,7 +470,7 @@ export default function PorcupinBoard({
                 </span>
               </button>
             )}
-            {col.map((pin) => <PinTile key={pin.id} pin={pin} onOpen={setOpenId} />)}
+            {col.map((pin) => <PinTile key={pin.id} pin={pin} onOpen={setOpenId} blur={pin.nsfw && !showNsfw} flash={pin.id === flashId} />)}
           </div>
         ))}
       </div>
@@ -437,6 +505,7 @@ export default function PorcupinBoard({
           key={openPin.id}
           pin={openPin}
           boards={boards}
+          blur={openPin.nsfw && !showNsfw}
           onClose={() => setOpenId(null)}
           onPrev={openIndex > 0 ? () => setOpenId(shown[openIndex - 1].id) : null}
           onNext={openIndex >= 0 && openIndex < shown.length - 1 ? () => setOpenId(shown[openIndex + 1].id) : null}
@@ -498,22 +567,34 @@ function NameInput({ initial, onCommit, onCancel }: { initial: string; onCommit:
   )
 }
 
-const PinTile = memo(function PinTile({ pin, onOpen }: { pin: PinView; onOpen: (id: string) => void }) {
+/**
+ * An animated pin shows its own file, because the thumbnail is a still; a
+ * blurred one shows the still, since there is nothing to see moving.
+ */
+const PinTile = memo(function PinTile({ pin, onOpen, blur, flash }: { pin: PinView; onOpen: (id: string) => void; blur: boolean; flash: boolean }) {
   const label = pin.title ?? pin.filename
   return (
     <div
-      role="button" tabIndex={0} aria-label={`Open ${label}`} draggable
+      role="button" tabIndex={0} aria-label={`Open ${label}`} draggable data-pin-id={pin.id}
       onClick={() => onOpen(pin.id)}
       onKeyDown={(e) => { if (e.key === 'Enter') onOpen(pin.id) }}
       onDragStart={(e) => { e.dataTransfer.setData(PIN_TYPE, pin.id); e.dataTransfer.effectAllowed = 'copy' }}
-      className="group cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-2xl"
+      className={`group cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500 rounded-2xl ${flash ? 'ring-4 ring-amber-500 ring-offset-2' : ''}`}
     >
       <div className="relative overflow-hidden rounded-2xl bg-gray-100" style={{ aspectRatio: `1 / ${ratioOf(pin)}` }}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
-          src={imageSrc(pin.id, 'thumb')} alt={label} loading="lazy" draggable={false}
-          className="absolute inset-0 h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+          src={imageSrc(pin.id, pin.animated && !blur ? 'full' : 'thumb')} alt={label} loading="lazy" draggable={false}
+          className={`absolute inset-0 h-full w-full object-cover transition-transform duration-200 ${blur ? 'scale-110 blur-2xl' : 'group-hover:scale-[1.02]'}`}
         />
+        {blur && (
+          <span className="absolute inset-0 flex items-center justify-center">
+            <span className="rounded-full bg-black/65 px-3 py-1 text-xs font-semibold tracking-wide text-white">NSFW</span>
+          </span>
+        )}
+        {pin.animated && !blur && (
+          <span className="absolute bottom-2 left-2 rounded bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-white">GIF</span>
+        )}
         {youtubeId(pin.sourceUrl) && (
           <span className="absolute inset-0 flex items-center justify-center" aria-label="Video">
             <span className="flex h-12 w-12 items-center justify-center rounded-full bg-black/65 pl-1 text-lg text-white">▶</span>

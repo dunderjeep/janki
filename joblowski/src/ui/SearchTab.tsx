@@ -21,6 +21,7 @@ import {
   type SourceStatus,
 } from '../lib/types'
 import { ago, api, inputClass, message, primaryClass, secondaryClass, shortDate } from './ui'
+import PeekPanel from './PeekPanel'
 
 type Results = { results: Listing[]; status: SourceStatus[]; warning: string | null }
 type AlertData = { hits: NewHit[]; saved: SavedSearch[]; status: SourceStatus[]; added?: number; warning?: string | null }
@@ -31,8 +32,11 @@ type Sort = 'relevance' | 'pay'
 const DAYS: [number | null, string][] = [[null, 'any time'], [1, 'today'], [3, '3 days'], [7, 'a week'], [14, '2 weeks'], [30, 'a month']]
 const selectClass = 'rounded-lg border border-gray-200 bg-white px-2 py-1 text-xs text-gray-800'
 
-function ListingRow({ listing, tag, rates, onTrack, onPark, onDismiss, onRestore }: {
+function ListingRow({ listing, tag, rates, onTrack, onPark, onDismiss, onRestore, onPeek, peeking }: {
   listing: Listing
+  /** A plain click on the title: read the ad beside the list. Ctrl/middle-click still opens it. */
+  onPeek?: (l: Listing) => void
+  peeking?: boolean
   tag?: string
   rates: Rates | null
   onTrack: (l: Listing) => void
@@ -44,10 +48,15 @@ function ListingRow({ listing, tag, rates, onTrack, onPark, onDismiss, onRestore
   const home = SOURCES.find((s) => s.key === listing.source)?.home
   const pay = listing.pay ? describePay(listing.pay, rates) : null
   return (
-    <li className={`border-b border-gray-100 py-3 last:border-0 ${listing.dismissed ? 'opacity-60' : ''}`}>
+    <li className={`border-b border-gray-100 py-3 last:border-0 ${listing.dismissed ? 'opacity-60' : ''} ${peeking ? '-mx-2 rounded-lg bg-sky-50 px-2' : ''}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <a href={listing.url} target="_blank" rel="noopener" className="font-medium text-gray-900 hover:text-sky-800 hover:underline break-words">
+          <a href={listing.url} target="_blank" rel="noopener" className="font-medium text-gray-900 hover:text-sky-800 hover:underline break-words"
+            onClick={(e) => {
+              if (!onPeek || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return
+              e.preventDefault()
+              onPeek(listing)
+            }}>
             {listing.title}
           </a>
           <p className="text-sm text-gray-700 break-words">
@@ -288,8 +297,12 @@ export default function SearchTab({ initialSaved, boards, hits, setHits, onTrack
       })
       const mark = <T extends Listing>(all: T[]) => all.map((l) => (l.id === listing.id ? { ...l, trackedId: id, trackedStatus: status } : l))
       setResults((all) => (all ? mark(all) : all))
-      setHits(mark)
+      // Tracked is no longer news: it leaves "New from your alerts" at once, and the counts follow.
+      setHits((all) => all.filter((l) => l.id !== listing.id))
       await onTracked()
+      const body = await api<AlertData>('/api/joblowski/alerts')
+      applyAlerts(body)
+      window.dispatchEvent(new CustomEvent('joblowski:unseen', { detail: body.hits.length }))
     })
 
   /** The nav badge and the per-alert counts, which a dismissal changes. */
@@ -343,8 +356,19 @@ export default function SearchTab({ initialSaved, boards, hits, setHits, onTrack
     }
   }
   const shown = results && sort === 'pay' ? [...results].sort((a, b) => payOf(b) - payOf(a)) : results
-  const row = (l: Listing, tag?: string) => (
-    <ListingRow key={l.id} listing={l} tag={tag} rates={rates?.rates ?? null} onTrack={track} onPark={(x) => track(x, 'parked')} onDismiss={dismiss} onRestore={restore} />
+  /** The ad open beside the list, and the list it was opened from, so moving on goes down that list. */
+  const [peek, setPeek] = useState<{ list: Listing[]; at: number } | null>(null)
+  const peeked = peek ? peek.list[peek.at] ?? null : null
+  /** After Track, Park or Dismiss: this one leaves the pass and the next one comes up. */
+  const onwards = () => setPeek((p) => {
+    if (!p) return p
+    const list = p.list.filter((_, i) => i !== p.at)
+    return list.length ? { list, at: Math.min(p.at, list.length - 1) } : null
+  })
+  const row = (l: Listing, tag?: string, list?: Listing[]) => (
+    <ListingRow key={l.id} listing={l} tag={tag} rates={rates?.rates ?? null} onTrack={track} onPark={(x) => track(x, 'parked')} onDismiss={dismiss} onRestore={restore}
+      peeking={peeked?.id === l.id}
+      onPeek={list ? (x) => setPeek({ list, at: Math.max(0, list.findIndex((y) => y.id === x.id)) }) : undefined} />
   )
 
   return (
@@ -463,7 +487,7 @@ export default function SearchTab({ initialSaved, boards, hits, setHits, onTrack
               </div>
             )}
             {focused && focusedHits.length === 0 && <p className="mt-2 text-sm text-gray-500">Nothing new left from this alert.</p>}
-            <ul>{focusedHits.map((h) => row(h, focused ? focused.name : h.searchName))}</ul>
+            <ul>{focusedHits.map((h) => row(h, focused ? focused.name : h.searchName, focusedHits))}</ul>
           </section>
         )}
 
@@ -495,7 +519,7 @@ export default function SearchTab({ initialSaved, boards, hits, setHits, onTrack
               </form>
             )}
             {shown.length === 0 && <p className="mt-2 text-sm text-gray-500">Nothing matches. Try fewer words, a wider time, or English and Norwegian together: developer OR utvikler.</p>}
-            <ul>{shown.map((l) => row(l))}</ul>
+            <ul>{shown.map((l) => row(l, undefined, shown))}</ul>
           </section>
         )}
 
@@ -523,7 +547,7 @@ export default function SearchTab({ initialSaved, boards, hits, setHits, onTrack
       <aside className="lg:order-2">
         <div className="flex items-center justify-between mb-2">
           <h2 className="font-semibold text-gray-900">Alerts</h2>
-          <button className="text-sm text-sky-800 hover:underline disabled:opacity-50" disabled={busy !== null || !saved.some((s) => s.alert)} onClick={checkNow}>
+          <button className="text-sm text-sky-800 hover:underline disabled:opacity-50" disabled={busy !== null || !saved.some((s) => s.alert && !s.fedBy)} onClick={checkNow}>
             {busy === 'check' ? 'Checking…' : 'Check now'}
           </button>
         </div>
@@ -546,7 +570,9 @@ export default function SearchTab({ initialSaved, boards, hits, setHits, onTrack
                 <div className="mt-1 flex items-center justify-between text-xs text-gray-500">
                   <span>
                     {counts[s.id] !== undefined && <span className={`mr-2 ${counts[s.id] ? 'text-gray-800' : ''}`}>{counts[s.id]} {counts[s.id] === 1 ? 'job' : 'jobs'}</span>}
-                    {s.alert ? `Checked ${ago(s.lastRunAt)}` : 'Alert off'}
+                    {s.fedBy
+                      ? <span title={`An alert received from ${s.fedBy}, not a search Joblowski runs`}>From {s.fedBy}{s.alert ? ` · last ${ago(s.lastRunAt)}` : ' · paused'}</span>
+                      : s.alert ? `Checked ${ago(s.lastRunAt)}` : 'Alert off'}
                   </span>
                   <span className="flex gap-2">
                     <button className="hover:text-gray-900" onClick={() => toggleAlert(s)}>{s.alert ? 'Pause' : 'Resume'}</button>
@@ -568,6 +594,15 @@ export default function SearchTab({ initialSaved, boards, hits, setHits, onTrack
           </button>
         </div>
       </aside>
+      {peek && peeked && (
+        <PeekPanel listing={peeked} next={peek.list[peek.at + 1] ?? null} at={peek.at} total={peek.list.length}
+          onPrev={() => setPeek((p) => (p && p.at > 0 ? { ...p, at: p.at - 1 } : p))}
+          onNext={() => setPeek((p) => (p && p.at < p.list.length - 1 ? { ...p, at: p.at + 1 } : p))}
+          onTrack={() => { void track(peeked); onwards() }}
+          onPark={() => { void track(peeked, 'parked'); onwards() }}
+          onDismiss={() => { void dismiss(peeked); onwards() }}
+          onClose={() => setPeek(null)} />
+      )}
     </div>
   )
 }

@@ -17,6 +17,9 @@ export const accounts = mail.table('accounts', {
   syncDays: integer('sync_days').notNull().default(60),
   lastSyncAt: timestamp('last_sync_at', { withTimezone: true }),
   lastError: text('last_error'),
+  /** Where it sends from; null: worked out from the IMAP server (see smtpOf). */
+  smtpHost: text('smtp_host'),
+  smtpPort: integer('smtp_port'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })
 
@@ -42,6 +45,10 @@ export const messages = mail.table('messages', {
   fromName: text('from_name').notNull().default(''),
   fromAddr: text('from_addr').notNull().default(''),
   toAddrs: text('to_addrs').notNull().default(''),
+  ccAddrs: text('cc_addrs').notNull().default(''),
+  replyTo: text('reply_to').notNull().default(''),
+  /** The References header: message ids, space-separated. */
+  refs: text('refs').notNull().default(''),
   subject: text('subject').notNull().default(''),
   snippet: text('snippet').notNull().default(''),
   textBody: text('text_body').notNull().default(''),
@@ -68,3 +75,27 @@ export const rules = mail.table('rules', {
 })
 
 export type RuleRow = typeof rules.$inferSelect
+
+/** Email written here, held until send_at so it can be undone, then sent over SMTP. */
+export const outbox = mail.table('outbox', {
+  id: text('id').primaryKey(),
+  ownerUid: text('owner_uid').notNull(),
+  accountId: text('account_id').notNull(),
+  messageId: text('message_id'),
+  mode: text('mode').notNull(),
+  toAddrs: text('to_addrs').notNull(),
+  ccAddrs: text('cc_addrs').notNull().default(''),
+  subject: text('subject').notNull(),
+  body: text('body').notNull(),
+  inReplyTo: text('in_reply_to'),
+  refs: text('refs').notNull().default(''),
+  archive: boolean('archive').notNull().default(false),
+  sendAt: timestamp('send_at', { withTimezone: true }).notNull(),
+  claimedAt: timestamp('claimed_at', { withTimezone: true }),
+  sentAt: timestamp('sent_at', { withTimezone: true }),
+  cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
+  error: text('error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+export type OutboxRow = typeof outbox.$inferSelect

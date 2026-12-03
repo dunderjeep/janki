@@ -82,18 +82,18 @@ export type Decision =
   /** A single next action, in a list or a project. */
   | { kind: 'next'; place: string; parent?: string | null; contexts?: string; effort?: string; energy?: string }
   /** More than one step: a project, with its first step if you know it. */
-  | { kind: 'project'; place: string; firstStep?: string }
+  | { kind: 'project'; place: string; parent?: string | null; firstStep?: string }
   /** Someone else's move. */
   | { kind: 'waiting'; place: string; parent?: string | null; who: string }
   /** Not now: back in the inbox on that day. */
   | { kind: 'snooze'; until: string }
   /** Maybe one day. */
-  | { kind: 'someday'; place: string }
+  | { kind: 'someday'; place: string; parent?: string | null }
   /** Not a task at all: something to keep. Becomes a note of its own. */
-  | { kind: 'note' }
+  /** With place and parent: a reference note on that project's page (see lib/reference). */
+  | { kind: 'note'; place?: string; parent?: string | null }
   | { kind: 'trash' }
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/
 
 /** A file name for a new note from its title: lowercase words joined by underscores, as org-roam names them. */
 function slug(title: string): string {
@@ -124,7 +124,8 @@ export async function processItem(did: string, id: string, d: Decision): Promise
       return { said: 'Now a next action' }
     }
     case 'project': {
-      await refile(did, INBOX, id, pathOf(d.place), null, (h) => { delete h.todo })
+      // Under an existing project it is a sub-project; otherwise a project of its own in the list.
+      await refile(did, INBOX, id, pathOf(d.place), d.parent ?? null, (h) => { delete h.todo })
       if (d.firstStep?.trim()) await addHeading(did, pathOf(d.place), id, 'last', d.firstStep.trim(), 'TODO')
       return { said: d.firstStep?.trim() ? 'Now a project, with its first step' : 'Now a project: give it a first step' }
     }
@@ -136,11 +137,11 @@ export async function processItem(did: string, id: string, d: Decision): Promise
       })
       return { said: `Waiting for ${d.who.trim()}` }
     case 'snooze':
-      if (!DAY.test(d.until)) throw new ChainError('Snooze needs a day')
+      if (!WHEN.test(d.until)) throw new ChainError('Snooze needs a day')
       await snooze(did, 'inbox', id, d.until)
       return { said: `Back in the inbox on ${d.until}` }
     case 'someday':
-      await refile(did, INBOX, id, pathOf(d.place), null, (h) => applyField(h, 'todo', 'SOMEDAY'))
+      await refile(did, INBOX, id, pathOf(d.place), d.parent ?? null, (h) => applyField(h, 'todo', 'SOMEDAY'))
       return { said: 'Someday/maybe' }
     case 'note': {
       const found = await noteAt(did, INBOX)

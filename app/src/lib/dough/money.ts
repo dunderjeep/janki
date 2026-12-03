@@ -28,3 +28,25 @@ export function formatMoney(m: Money): string {
     .join(' + ')
 }
 
+
+/** A front with no move for this many days is stalled. */
+export const STALL_DAYS = 14
+
+export function daysSince(date: string, now = Date.now()): number {
+  return Math.floor((now - new Date(`${date}T12:00:00`).getTime()) / 86_400_000)
+}
+
+/**
+ * Why a front needs a move, or null if it is fine. Only fronts in play count:
+ * parked, done and someday ones are left alone. This is the home tile's badge.
+ */
+export function stallReason(
+  front: { parked: boolean; done: boolean; someday: boolean },
+  lastMoved: string | null,
+  now = Date.now(),
+): string | null {
+  if (front.parked || front.done || front.someday) return null
+  if (!lastMoved) return 'no moves yet'
+  const d = daysSince(lastMoved, now)
+  return d > STALL_DAYS ? `stalled ${d} days` : null
+}

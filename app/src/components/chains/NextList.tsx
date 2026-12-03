@@ -1,5 +1,6 @@
 'use client'
 
+import { OrgInline } from '@/components/org/NotePanels'
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   DndContext, closestCenter, PointerSensor, TouchSensor, KeyboardSensor,
@@ -11,7 +12,7 @@ import {
 import { CSS } from '@dnd-kit/utilities'
 import Link from 'next/link'
 import type { ChainIndex, NextAction } from '@/lib/chains/tree'
-import { JobControls } from 'joblowski/ui'
+import { JobControls, type Wait } from 'joblowski/ui'
 import { LinkChips } from './links'
 import { dragTask, EditableTitle, GtdBadges, SnoozeMenu } from './gtd'
 
@@ -100,6 +101,25 @@ export function useNextActions(initial: NextAction[], reload: () => Promise<void
       })
     })
 
+  /**
+   * Waits on something (the interview) until a day: the job keeps its status
+   * and the to-do comes back on the day. With a time it goes in the calendar.
+   * Undo clears the wait; a calendar entry already made stays.
+   */
+  const wait = (a: NextAction, w: Wait) =>
+    guard(async () => {
+      setItems((all) => all.filter((x) => x.key !== a.key))
+      const r = await jobOp(a, { waitingOn: w.on, waitingUntil: w.until, waitingTime: w.time }) as { calendar?: string | null }
+      const cal = r?.calendar === 'added' ? ' In your calendar.' : r?.calendar ? ` ${r.calendar}.` : ''
+      setFlash({
+        text: `Waiting on ${w.on} until ${w.until}${w.time ? ` ${w.time}` : ''}: ${a.title}.${cal}`,
+        undo: () => guard(async () => {
+          await jobOp(a, { waitingOn: null, waitingUntil: null, waitingTime: null })
+          setFlash(null)
+        }),
+      })
+    })
+
   /** Drops the job: marked withdrawn in the tracker, so the record stays. Undo puts its status back. */
   const dismiss = (a: NextAction) =>
     guard(async () => {
@@ -114,7 +134,7 @@ export function useNextActions(initial: NextAction[], reload: () => Promise<void
       })
     })
 
-  return { items, flash, setFlash, error, done, addStep, reorder, later, park, dismiss }
+  return { items, flash, setFlash, error, done, addStep, reorder, later, park, wait, dismiss }
 }
 
 function Where({ a, showDomain }: { a: NextAction; showDomain: boolean }) {
@@ -168,7 +188,7 @@ export function ActionLinks({ a, onLocate }: { a: NextAction; onLocate?: (a: Nex
 /** The Outline's actions for a step (rename, + then, break down, link, move, delete); `rename` opens its name. */
 export type StepsSlot = (a: NextAction, rename: () => void) => ReactNode
 
-function Row({ a, showDomain, onDone, onAdd, onPark, onDismiss, index, onLocate, tools, steps, onRenamed }: {
+function Row({ a, showDomain, onDone, onAdd, onPark, onWait, onDismiss, index, onLocate, tools, steps, onRenamed }: {
   a: NextAction
   showDomain: boolean
   index?: ChainIndex
@@ -176,6 +196,7 @@ function Row({ a, showDomain, onDone, onAdd, onPark, onDismiss, index, onLocate,
   onDone: () => void
   onAdd: (t: string) => Promise<void>
   onPark?: (until: string | null) => void
+  onWait?: (w: Wait) => void
   onDismiss?: () => void
   /** The task's GTD tools (snooze, contexts, files…), shown under it on ⋯. */
   tools?: (a: NextAction) => ReactNode
@@ -214,8 +235,8 @@ function Row({ a, showDomain, onDone, onAdd, onPark, onDismiss, index, onLocate,
           title={canTool ? 'Click for its actions · drag onto a calendar day to schedule it' : undefined}
           onClick={canTool && !renaming ? () => setOpen((o) => !o) : undefined}>
           {canRename
-            ? <EditableTitle place={a.domain} id={a.id!} title={a.title} onSaved={onRenamed} onEditingChange={setRenaming} editRequest={renameTick} />
-            : a.needsStep ? askFor(a) : a.title}
+            ? <EditableTitle place={a.domain} id={a.id!} title={a.title} display={<OrgInline text={a.title} />} onSaved={onRenamed} onEditingChange={setRenaming} editRequest={renameTick} />
+            : a.needsStep ? askFor(a) : <OrgInline text={a.title} />}
         </p>
         <Where a={a} showDomain={showDomain} />
         <GtdBadges a={a} />
@@ -225,7 +246,7 @@ function Row({ a, showDomain, onDone, onAdd, onPark, onDismiss, index, onLocate,
         {a.source === 'joblowski' && (
           <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
             <Link href={a.href} className="text-sky-800 hover:underline">Open in Joblowski</Link>
-            {onPark && a.job && <JobControls onPark={onPark} onDismiss={onDismiss} />}
+            {onPark && a.job && <JobControls onPark={onPark} onWait={onWait} onDismiss={onDismiss} />}
           </div>
         )}
         {a.needsStep && (
@@ -309,8 +330,8 @@ export function PopCard({ a, showDomain, onDone, onLater, onAdd, onSnooze, onRen
       <p className="text-xs font-medium uppercase tracking-wide text-sky-800">Got a spare moment? Do this one</p>
       <p className="mt-1 text-lg font-semibold text-gray-900 break-words">
         {onRenamed && a.source === 'chain' && a.id && !a.needsStep
-          ? <EditableTitle key={a.key} place={a.domain} id={a.id} title={a.title} onSaved={onRenamed} editRequest={renameTick} />
-          : a.needsStep ? askFor(a) : a.title}
+          ? <EditableTitle key={a.key} place={a.domain} id={a.id} title={a.title} display={<OrgInline text={a.title} />} onSaved={onRenamed} editRequest={renameTick} />
+          : a.needsStep ? askFor(a) : <OrgInline text={a.title} />}
       </p>
       <Where a={a} showDomain={showDomain} />
       {a.purpose && <p className="mt-1 text-xs text-gray-600 break-words">Why: {a.purpose}</p>}
@@ -339,7 +360,7 @@ export function PopCard({ a, showDomain, onDone, onLater, onAdd, onSnooze, onRen
   )
 }
 
-export function NextList({ items, showDomain, onDone, onAdd, onReorder, onPark, onDismiss, index, onLocate, tools, steps, onRenamed }: {
+export function NextList({ items, showDomain, onDone, onAdd, onReorder, onPark, onWait, onDismiss, index, onLocate, tools, steps, onRenamed }: {
   items: NextAction[]
   /** Every heading, to show links by name. */
   index?: ChainIndex
@@ -351,6 +372,8 @@ export function NextList({ items, showDomain, onDone, onAdd, onReorder, onPark, 
   onReorder: (keys: string[]) => void
   /** For joblowski actions: park or snooze the job, and dismiss it, from the list. */
   onPark?: (a: NextAction, until: string | null) => void
+  /** For joblowski actions: wait on something (the interview) until a day, status kept. */
+  onWait?: (a: NextAction, w: Wait) => void
   onDismiss?: (a: NextAction) => void
   tools?: (a: NextAction) => ReactNode
   steps?: StepsSlot
@@ -368,7 +391,7 @@ export function NextList({ items, showDomain, onDone, onAdd, onReorder, onPark, 
   }
   if (items.length === 0) return <p className="text-sm text-gray-500">Nothing waiting.</p>
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
+    <DndContext id="next-list" sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
       <SortableContext items={items.map((a) => a.key)} strategy={verticalListSortingStrategy}>
         <ul className="space-y-1.5">
           {items.map((a) => (
@@ -379,6 +402,7 @@ export function NextList({ items, showDomain, onDone, onAdd, onReorder, onPark, 
               onDone={() => onDone(a)}
               onAdd={(t) => onAdd(a, t)}
               onPark={onPark && ((until) => onPark(a, until))}
+              onWait={onWait && ((w) => onWait(a, w))}
               onDismiss={onDismiss && (() => onDismiss(a))}
               index={index}
               onLocate={onLocate}

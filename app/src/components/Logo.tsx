@@ -1,13 +1,15 @@
 /**
- * Janki wordmark logo — SVG inline component.
+ * Janki's logo: an icon and a wordmark, each drawn once per theme. Which one
+ * shows is pure CSS off <html data-theme> (globals.css, "Logo"), so the right
+ * logo is there on the first paint, and a theme can bring its own without
+ * this component knowing which theme is on.
  *
- * Icon: Crowley's unicursal hexagram in gold, with a googly-eyed rose at its
- * centre — matches the home-screen and dock icon.
+ * Your own picture (Settings → Appearance: a Porcupin pin or a Sketch
+ * drawing) replaces the icon in every theme. The head script puts it in
+ * --logo-image and sets <html data-logo-custom>.
  *
- * Usage:
- *   <Logo />          — default (h-8, horizontal lockup)
- *   <Logo iconOnly /> — square icon only (for favicons / small spaces)
- *   <Logo className="h-10" />
+ *   <Logo />          — icon and wordmark (h-8)
+ *   <Logo iconOnly /> — the square icon
  */
 
 interface LogoProps {
@@ -17,63 +19,78 @@ interface LogoProps {
 }
 
 export default function Logo({ iconOnly = false, className = 'h-8' }: LogoProps) {
-  if (iconOnly) {
-    return (
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        viewBox="0 0 48 48"
-        fill="none"
-        aria-label="Janki"
-        className={className}
-      >
-        <IconMark />
-      </svg>
-    )
-  }
-
   return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 220 48"
-      fill="none"
-      aria-label="Janki"
-      className={className}
-    >
-      {/* ── Icon mark (48×48 zone) ── */}
-      <IconMark />
-
-      {/* ── Wordmark ── */}
-      {/* "j" — slightly lighter to echo the icon's indigo */}
-      <text
-        x="58"
-        y="34"
-        fontFamily="var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif"
-        fontSize="26"
-        fontWeight="700"
-        fill="#4f46e5"
-        letterSpacing="-0.5"
-      >
-        j
-      </text>
-      {/* "anki" — darker slate for contrast */}
-      <text
-        x="74"
-        y="34"
-        fontFamily="var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif"
-        fontSize="26"
-        fontWeight="700"
-        fill="#1e1b4b"
-        letterSpacing="-0.5"
-      >
-        anki
-      </text>
-    </svg>
+    <span className={`janki-logo inline-flex items-center gap-[0.2em] ${className}`} role="img" aria-label="Janki">
+      <span className="janki-logo-icon">
+        <svg data-logo="classic" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none"><ClassicMark /></svg>
+        <svg data-logo="cassette" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none"><CassetteMark /></svg>
+        <svg data-logo="terminal" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none"><TerminalMark /></svg>
+        <span data-logo="custom" />
+      </span>
+      {!iconOnly && (
+        <span className="janki-logo-word">
+          <svg data-logo="classic" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 48" fill="none">
+            <text x="2" y="34" fontFamily="var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif" fontSize="26" fontWeight="700" letterSpacing="-0.5">
+              <tspan fill="#4f46e5">j</tspan><tspan x="18" fill="#1e1b4b">anki</tspan>
+            </text>
+          </svg>
+          <svg data-logo="cassette" xmlns="http://www.w3.org/2000/svg" viewBox="0 13 116 26" fill="none"><CassetteWord /></svg>
+          <svg data-logo="terminal" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 48" fill="none">
+            <text x="2" y="33" fontFamily="var(--font-vt323), ui-monospace, monospace" fontSize="30" style={{ fill: 'rgb(var(--c-gray-800))' }}>JANKI</text>
+          </svg>
+        </span>
+      )}
+    </span>
   )
 }
 
-/** The square icon tile — reused by both variants. Same art as the home-screen
- *  icon (public/icons/janki.svg), drawn at 512 and scaled into the 48×48 zone. */
-function IconMark() {
+/**
+ * Cassette: three stripes bent into a J, like an arcade cabinet's side art.
+ * Atari's language (parallel bars that bend), not its mark.
+ */
+function CassetteMark() {
+  const stripes: [number, string][] = [[5, '#F2B705'], [11, '#E8642C'], [17, '#D7261E']]
+  return (
+    <g strokeWidth="4.5" strokeLinecap="butt" fill="none">
+      {stripes.map(([r, c]) => (
+        <path key={r} d={`M${21 + r} 3 V25 A${r} ${r} 0 0 1 ${21 - r} 25`} stroke={c} />
+      ))}
+    </g>
+  )
+}
+
+/** Wide 80s lettering with speed-line cuts through its lower half. */
+function CassetteWord() {
+  return (
+    <>
+      <defs>
+        <mask id="janki-speedlines" maskUnits="userSpaceOnUse" x="0" y="0" width="132" height="48">
+          <rect width="132" height="48" fill="#fff" />
+          <rect y="26" width="132" height="0.9" fill="#000" />
+          <rect y="29.2" width="132" height="1.3" fill="#000" />
+          <rect y="32.6" width="132" height="1.8" fill="#000" />
+        </mask>
+      </defs>
+      <text x="1" y="35" mask="url(#janki-speedlines)" fontFamily="var(--font-michroma), ui-sans-serif, sans-serif"
+        fontSize="20" letterSpacing="1" fill="#1D1D1B" stroke="#1D1D1B" strokeWidth="0.9" strokeLinejoin="round">JANKI</text>
+    </>
+  )
+}
+
+/** Terminal: a prompt in a box, the cursor blinking (globals.css). */
+function TerminalMark() {
+  const ink = { stroke: 'rgb(var(--c-gray-800))' }
+  return (
+    <g strokeWidth="3" fill="none">
+      <rect x="4" y="6" width="40" height="36" style={ink} />
+      <path d="M12 17 L20 24 L12 31" strokeLinecap="square" style={ink} />
+      <rect className="janki-cursor" x="24" y="29" width="12" height="4" style={{ fill: 'rgb(var(--c-gray-800))' }} />
+    </g>
+  )
+}
+
+/** The classic icon tile: the home-screen icon (public/icons/janki.svg), drawn at 512 and scaled into 48×48. */
+function ClassicMark() {
   return (
     <>
       <defs>

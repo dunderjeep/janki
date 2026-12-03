@@ -103,7 +103,7 @@ export default function NavBar({ items }: { items: NavItem[] }) {
   }
 
   return (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => { justDragged.current = true }} onDragEnd={onDragEnd} onDragCancel={() => { justDragged.current = false }}>
+    <DndContext id="nav-bar" sensors={sensors} collisionDetection={closestCenter} onDragStart={() => { justDragged.current = true }} onDragEnd={onDragEnd} onDragCancel={() => { justDragged.current = false }}>
       <SortableContext items={list.map((i) => i.href)} strategy={horizontalListSortingStrategy}>
         <ul className="flex items-center gap-1">
           {list.map((item) => <Icon key={item.href} item={item} justDragged={justDragged} count={counts[item.href]} />)}

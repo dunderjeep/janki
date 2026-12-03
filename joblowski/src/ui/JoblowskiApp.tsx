@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { OPEN_STATUSES, type Application, type CustomBoard, type DocSummary, type NewHit, type SavedSearch } from '../lib/types'
 import BoardsTab from './BoardsTab'
@@ -9,7 +9,8 @@ import MapTab from './MapTab'
 import DocsTab from './DocsTab'
 import SearchTab from './SearchTab'
 import TrackerTab from './TrackerTab'
-import { api } from './ui'
+import Confetti from './Confetti'
+import { api, localToday } from './ui'
 
 const TABS = [
   { key: 'search', label: 'Search' },
@@ -48,6 +49,16 @@ export default function JoblowskiApp({ initialTab, initialApplications, initialD
     setOpenJob(params.get('job'))
   }, [params])
 
+  // Once the job is open, drop it from the address, so the same link opens it again after the drawer is closed.
+  const jobOpened = useCallback(() => {
+    setOpenJob(null)
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('job')) {
+      url.searchParams.delete('job')
+      window.history.replaceState(null, '', url.pathname + url.search)
+    }
+  }, [])
+
   const setTab = (next: Tab) => {
     setTabState(next)
     window.history.replaceState(null, '', `/joblowski?tab=${next}`)
@@ -64,12 +75,52 @@ export default function JoblowskiApp({ initialTab, initialApplications, initialD
   }, [])
 
   const tracked = applications.filter((a) => OPEN_STATUSES.includes(a.status)).length
+  // Every job ever sent, whatever came of it: a date applied is only set once it went out.
+  const applied = applications.filter((a) => a.dateApplied !== null).length
+  const today = localToday()
+  const appliedToday = applications.filter((a) => a.dateApplied === today).length
+
+  // Confetti for the day's first application, seen happen here (not on page load).
+  const [confetti, setConfetti] = useState(false)
+  const [pop, setPop] = useState(false)
+  const seen = useRef<{ date: string; today: number; total: number } | null>(null)
+  useEffect(() => {
+    const before = seen.current
+    seen.current = { date: today, today: appliedToday, total: applied }
+    if (!before) return
+    if (applied > before.total) {
+      setPop(true)
+      setTimeout(() => setPop(false), 600)
+    }
+    const firstToday = (before.date === today ? before.today : 0) === 0 && appliedToday > 0
+    if (!firstToday) return
+    const key = `joblowski:confetti:${today}`
+    try {
+      if (localStorage.getItem(key)) return
+      localStorage.setItem(key, '1')
+    } catch {}
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) setConfetti(true)
+  }, [today, appliedToday, applied])
+  const endConfetti = useCallback(() => setConfetti(false), [])
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6">
-      <div className="flex flex-wrap items-baseline gap-x-3 mb-4">
-        <h1 className="text-2xl font-bold text-gray-900">{title}</h1>
-        <p className="text-sm text-gray-500">{tracked} active {tracked === 1 ? 'application' : 'applications'}</p>
+      {confetti && <Confetti onDone={endConfetti} />}
+      <div className="flex items-end justify-between gap-x-4 mb-4">
+        <div className="flex flex-wrap items-baseline gap-x-3 min-w-0">
+          <h1 className="text-2xl font-bold text-gray-900">{title}</h1>
+          <p className="text-sm text-gray-500">{tracked} active {tracked === 1 ? 'application' : 'applications'}</p>
+        </div>
+        <div className="shrink-0 text-right leading-none" title={`${applied} sent in all, rejected ones included${appliedToday ? ` · ${appliedToday} today` : ''}`}>
+          <span
+            className={`inline-block text-5xl font-extrabold tabular-nums text-sky-800 transition-transform duration-300 ${pop ? 'scale-125' : 'scale-100'}`}
+          >
+            {applied}
+          </span>
+          <span className="block mt-1 text-xs font-medium uppercase tracking-wide text-gray-500">
+            applied{appliedToday > 0 && <span className="text-emerald-700"> · +{appliedToday} today</span>}
+          </span>
+        </div>
       </div>
       {panel?.(applications)}
       <div role="tablist" className="flex gap-1 overflow-x-auto border-b border-gray-200 mb-6">
@@ -95,7 +146,7 @@ export default function JoblowskiApp({ initialTab, initialApplications, initialD
         <SearchTab initialSaved={initialSaved} boards={boards} hits={hits} setHits={setHits} onTracked={reloadApplications} />
       )}
       {tab === 'tracker' && (
-        <TrackerTab applications={applications} documents={documents} reload={reloadApplications} openJob={openJob} />
+        <TrackerTab applications={applications} documents={documents} reload={reloadApplications} openJob={openJob} onOpened={jobOpened} />
       )}
       {tab === 'resumes' && <DocsTab kind="resume" documents={documents} reload={reloadDocuments} />}
       {tab === 'letters' && <DocsTab kind="letter" documents={documents} reload={reloadDocuments} />}

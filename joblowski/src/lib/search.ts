@@ -8,16 +8,16 @@ import { db } from '../host'
 import { joblowskiHits, joblowskiListings, joblowskiSavedSearches, joblowskiSourceState } from '../schema'
 import { detectLanguage } from './language'
 import { parsePay, payColumns } from './pay'
+import { sweepListingsDaily } from './retention'
 import { FEEDS, NavBusy, searchNav, usable, type NormalListing } from './sources'
 import { JoblowskiError } from './store'
 import type { Listing, NewHit, Pay, SavedSearch, SearchFilters, SourceKey, SourceStatus, Status } from './types'
-import { SOURCE_KEYS } from './types'
+import { FED, isFedSource, SOURCE_KEYS } from './types'
 
 const FEED_MAX_AGE_HOURS = 6 // Remotive asks for at most four pulls a day.
 const FEED_RETRY_HOURS = 1
 const ALERT_INTERVAL_HOURS = 6
 const LISTING_FRESH_DAYS = 14
-const LISTING_KEEP_DAYS = 90
 const RESULT_LIMIT = 200
 
 /** A remote ad open to someone in Europe. Anything naming only elsewhere fails. */
@@ -119,7 +119,9 @@ export function readQuery(body: Record<string, unknown>): Query {
   const location = String(body.location ?? '').trim()
   if (query.length > 200 || location.length > 80) throw new JoblowskiError('That search is too long')
   const asked = Array.isArray(body.sources) ? body.sources.map(String) : []
-  const sources = SOURCE_KEYS.filter((k): k is SourceKey => asked.includes(k))
+  // A received alert's own listings can be searched like a board's.
+  const fed = asked.filter((k) => isFedSource(k) && /^fed:[\w .-]{1,40}$/.test(k)) as SourceKey[]
+  const sources = [...SOURCE_KEYS.filter((k): k is SourceKey => asked.includes(k)), ...fed]
   if (sources.length === 0) throw new JoblowskiError('Pick at least one source')
   return { query, location, sources, filters: readFilters(body.filters) }
 }
@@ -179,6 +181,8 @@ const LISTING_COLUMNS = (uid: string) => sql`
 
 /** For queries over hits h and listings l: an ad the person has dismissed is never news. */
 const NOT_DISMISSED = sql`NOT EXISTS (SELECT 1 FROM joblowski.dismissed d WHERE d.owner_uid = h.owner_uid AND d.ad_key = l.ad_key)`
+/** Nor is one already tracked: tracking it is the answer to the news. */
+const NOT_TRACKED = sql`NOT EXISTS (SELECT 1 FROM joblowski.applications a WHERE a.owner_uid = h.owner_uid AND a.url = l.url)`
 
 /** The same ad often reaches several sources. ad_key is its title and company, letters and digits only. */
 function dedupe<T extends { ad_key: string }>(rows: T[]): T[] {
@@ -241,7 +245,7 @@ async function gatherNav(query: string, location: string): Promise<void> {
 
 async function gather({ query, location, sources }: Query): Promise<void> {
   await Promise.all([
-    refreshFeeds(),
+    sources.some((s) => !isFedSource(s)) ? refreshFeeds() : undefined,
     sources.includes('nav')
       ? gatherNav(query, location).catch((err) => {
           console.error('[joblowski] nav:', err instanceof NavBusy ? err.message : err)
@@ -298,7 +302,7 @@ export async function checkAlertsFor(uid: string): Promise<{ added: number; warn
   const searches = await db
     .select()
     .from(joblowskiSavedSearches)
-    .where(and(eq(joblowskiSavedSearches.ownerUid, uid), eq(joblowskiSavedSearches.alert, true)))
+    .where(and(eq(joblowskiSavedSearches.ownerUid, uid), eq(joblowskiSavedSearches.alert, true), isNull(joblowskiSavedSearches.fedBy)))
   let added = 0
   let warning: string | null = null
   for (const s of searches) {
@@ -315,12 +319,12 @@ export async function checkAlertsFor(uid: string): Promise<{ added: number; warn
 export async function checkDueAlerts(): Promise<void> {
   const { rows } = await db.execute<{ id: string }>(sql`
     SELECT id FROM joblowski.saved_searches
-    WHERE alert AND (last_run_at IS NULL OR last_run_at < now() - make_interval(hours => ${ALERT_INTERVAL_HOURS}))`)
+    WHERE alert AND fed_by IS NULL AND (last_run_at IS NULL OR last_run_at < now() - make_interval(hours => ${ALERT_INTERVAL_HOURS}))`)
   if (rows.length) {
     const due = await db.select().from(joblowskiSavedSearches).where(inArray(joblowskiSavedSearches.id, rows.map((r) => r.id)))
     for (const s of due) await runAlert(s).catch((err) => console.error(`[joblowski] alert ${s.id}:`, err))
   }
-  await db.execute(sql`DELETE FROM joblowski.listings WHERE last_seen_at < now() - make_interval(days => ${LISTING_KEEP_DAYS})`)
+  await sweepListingsDaily().catch((err) => console.error('[joblowski] retention:', err))
 }
 
 export async function listSaved(uid: string): Promise<SavedSearch[]> {
@@ -333,9 +337,10 @@ export async function listSaved(uid: string): Promise<SavedSearch[]> {
       sources: joblowskiSavedSearches.sources,
       filters: joblowskiSavedSearches.filters,
       alert: joblowskiSavedSearches.alert,
+      fedBy: joblowskiSavedSearches.fedBy,
       lastRunAt: joblowskiSavedSearches.lastRunAt,
       unseen: sql<number>`(SELECT count(*)::int FROM joblowski.hits h JOIN joblowski.listings l ON l.id = h.listing_id
-        WHERE h.search_id = joblowski.saved_searches.id AND h.seen_at IS NULL AND ${NOT_DISMISSED})`,
+        WHERE h.search_id = joblowski.saved_searches.id AND h.seen_at IS NULL AND ${NOT_DISMISSED} AND ${NOT_TRACKED})`,
     })
     .from(joblowskiSavedSearches)
     .where(eq(joblowskiSavedSearches.ownerUid, uid))
@@ -381,7 +386,7 @@ export async function newHits(uid: string): Promise<NewHit[]> {
     FROM joblowski.hits h
     JOIN joblowski.listings l ON l.id = h.listing_id
     JOIN joblowski.saved_searches s ON s.id = h.search_id
-    WHERE h.owner_uid = ${uid} AND h.seen_at IS NULL AND ${NOT_DISMISSED}
+    WHERE h.owner_uid = ${uid} AND h.seen_at IS NULL AND ${NOT_DISMISSED} AND ${NOT_TRACKED}
     ORDER BY l.id`)
   rows.sort((a, b) => (iso(b.published_at) ?? '').localeCompare(iso(a.published_at) ?? ''))
   const { rows: found } = await db.execute<{ listing_id: string; ids: string[] }>(sql`
@@ -397,7 +402,7 @@ export async function unseenCount(uid: string): Promise<number> {
   const { rows } = await db.execute<{ n: number }>(sql`
     SELECT count(DISTINCT h.listing_id)::int AS n
     FROM joblowski.hits h JOIN joblowski.listings l ON l.id = h.listing_id
-    WHERE h.owner_uid = ${uid} AND h.seen_at IS NULL AND ${NOT_DISMISSED}`)
+    WHERE h.owner_uid = ${uid} AND h.seen_at IS NULL AND ${NOT_DISMISSED} AND ${NOT_TRACKED}`)
   return rows[0].n
 }
 
@@ -428,4 +433,71 @@ export async function restore(uid: string, listingId: string) {
     DELETE FROM joblowski.dismissed d USING joblowski.listings l
     WHERE d.owner_uid = ${uid} AND l.id = ${listingId} AND d.ad_key = l.ad_key`)
   return alertCounts(uid)
+}
+
+// ── Received alerts ──────────────────────────────────────────────────────────
+
+/** A listing the host received, from an alert email or a feed of its own. */
+export type ReceivedListing = {
+  /** The sender's own id for the ad: unique within that sender. */
+  id: string
+  title: string
+  company?: string
+  location?: string
+  url: string
+  description?: string
+  publishedAt?: Date | null
+}
+
+/**
+ * An alert the host received from elsewhere, such as a job board's saved-search
+ * email. Its listings join the others (searchable, trackable, dismissable), and
+ * each one not seen before is news on the alert named `name`, which is made the
+ * first time. The sender already sent only what is new, so there is no baseline;
+ * a paused alert keeps its listings without marking them new.
+ */
+export async function receiveAlert(uid: string, from: string, name: string, listings: ReceivedListing[]): Promise<{ added: number }> {
+  const who = from.replace(/[^\w .-]/g, '').trim().slice(0, 40)
+  if (!who) throw new JoblowskiError('An alert needs a sender')
+  const source = `${FED}${who}` as SourceKey
+  const title = name.trim().slice(0, 120) || who
+  let [search] = await db
+    .select()
+    .from(joblowskiSavedSearches)
+    .where(and(eq(joblowskiSavedSearches.ownerUid, uid), eq(joblowskiSavedSearches.fedBy, who), eq(joblowskiSavedSearches.name, title)))
+  if (!search) {
+    const { rows } = await db.execute<{ r: number }>(sql`SELECT coalesce(max(rank), 0) + 1 AS r FROM joblowski.saved_searches WHERE owner_uid = ${uid}`)
+    ;[search] = await db
+      .insert(joblowskiSavedSearches)
+      .values({ ownerUid: uid, name: title, query: '', location: '', sources: [source], filters: {}, rank: rows[0]?.r ?? 0, alert: true, fedBy: who })
+      .returning()
+  }
+  const normal: NormalListing[] = listings
+    .filter((l) => l.id && l.title && l.url)
+    .map((l) => ({
+      id: `${who.toLowerCase()}:${l.id}`,
+      source,
+      title: l.title,
+      company: l.company ?? '',
+      location: l.location ?? '',
+      remote: false,
+      url: l.url,
+      description: l.description ?? '',
+      tags: '',
+      salary: null,
+      publishedAt: l.publishedAt ?? null,
+      expiresOn: null,
+    }))
+  let added = 0
+  if (normal.length) {
+    await upsertListings(normal)
+    const inserted = await db
+      .insert(joblowskiHits)
+      .values(normal.map((l) => ({ searchId: search.id, listingId: l.id, ownerUid: uid, seenAt: search.alert ? null : new Date() })))
+      .onConflictDoNothing()
+      .returning({ id: joblowskiHits.listingId })
+    added = search.alert ? inserted.length : 0
+  }
+  await db.update(joblowskiSavedSearches).set({ lastRunAt: new Date() }).where(eq(joblowskiSavedSearches.id, search.id))
+  return { added }
 }

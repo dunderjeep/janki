@@ -5,9 +5,14 @@
   "workspaces": [
     "app",
     "app-kit",
+    "dunderjeep",
     "joblowski",
     "mail",
     "notes",
-    "nutrilabel"
+    "nutrilabel",
+    "reading",
+    "sheets",
+    "wishlist",
+    "cyber"
   ]
 }

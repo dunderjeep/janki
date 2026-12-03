@@ -56,6 +56,11 @@ export const joblowskiApplications = joblowski.table('applications', {
   status: text('status').notNull().default('saved'),
   /** A parked job comes back to its earlier status on this day; null parks it until you say. */
   parkedUntil: date('parked_until'),
+  /** Waiting on something (the interview, their answer): status kept, no to-do until waiting_until, or until cleared. */
+  waitingOn: text('waiting_on'),
+  waitingUntil: date('waiting_until'),
+  /** HH:MM on waiting_until, such as the interview's time; it then goes in the host's calendar. */
+  waitingTime: text('waiting_time'),
   dateApplied: date('date_applied'),
   dueDate: date('due_date'),
   notes: text('notes').notNull().default(''),
@@ -121,6 +126,11 @@ export const joblowskiSavedSearches = joblowski.table('saved_searches', {
   /** The ladder: narrow searches first, broad ones last. */
   rank: integer('rank').notNull().default(0),
   alert: boolean('alert').notNull().default(true),
+  /**
+   * Set for an alert the host receives from elsewhere (a board's alert emails) instead of one
+   * Joblowski runs against the boards: its listings arrive through receiveAlert().
+   */
+  fedBy: text('fed_by'),
   lastRunAt: at('last_run_at'),
   createdAt: at('created_at').notNull().defaultNow(),
 })

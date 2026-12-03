@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { AppError } from '@janki/app-kit/api'
-import { nodeText, setNodeText } from 'notes/server'
+import { nodeText, readFile, rkeyAt, setNodeText } from 'notes/server'
 import { currentDid, syncNotes } from '@/lib/notesHost'
+import { readOrgNodes } from '@/lib/orgRoam'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,12 +21,29 @@ const refusal = (err: unknown) => {
 export async function GET(req: NextRequest) {
   const did = await currentDid()
   if (!did) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  const id = req.nextUrl.searchParams.get('id') ?? ''
-  if (!ORG_ID.test(id)) return NextResponse.json({ error: 'id must be an org id' }, { status: 400 })
+  // ?file=<path> finds the file's own note, for an org `file:` link.
+  // ?rkey=<key> reads a whole file by its record key, for a search hit with no org id.
+  const file = req.nextUrl.searchParams.get('file')
+  const rkey = req.nextUrl.searchParams.get('rkey')
+  let id = req.nextUrl.searchParams.get('id') ?? ''
+  if (!file && !rkey && !ORG_ID.test(id)) return NextResponse.json({ error: 'id must be an org id' }, { status: 400 })
   try {
     await syncNotes(did)
+    const whole = async (key: string) => {
+      const f = await readFile(did, key)
+      return NextResponse.json({ id: f.rkey, rkey: f.rkey, title: f.title || f.path || f.rkey, text: f.text, sha: f.sha, file: f.path ?? '', modified: false })
+    }
+    if (rkey) return await whole(rkey)
+    const nodes = await readOrgNodes(did)
+    if (file) {
+      const n = nodes.find((x) => x.file === file && x.level === 0)
+      // A file with no :ID: at its top is not an org-roam node; show the whole file.
+      if (!n) return await whole(await rkeyAt(did, file))
+      id = n.id
+    }
     const { text, path } = await nodeText(did, id)
-    return NextResponse.json({ text, file: path ?? '', modified: false })
+    const title = nodes.find((x) => x.id === id)?.title ?? path ?? id
+    return NextResponse.json({ id, title, text, file: path ?? '', modified: false })
   } catch (err) {
     return refusal(err)
   }

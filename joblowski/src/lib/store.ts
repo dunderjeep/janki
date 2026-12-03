@@ -1,7 +1,7 @@
 /** Applications, résumés, cover letters and custom board links. */
 import { createHash } from 'node:crypto'
 import { and, desc, eq, inArray, isNull, or, sql, type SQL, ne, lte, isNotNull } from 'drizzle-orm'
-import { db } from '../host'
+import { db, joblowskiHost } from '../host'
 import { joblowskiApplications, joblowskiBoards, joblowskiBoardsSeeded, joblowskiDocuments, joblowskiFacts, joblowskiRevisions, joblowskiStatusEvents } from '../schema'
 import { BOARD_GROUPS } from './boards'
 import { draftDocument, readPosting } from './draft'
@@ -11,6 +11,10 @@ import {
   DOC_STYLES,
   isHttpUrl,
   PLACEHOLDER,
+  DOC_PREFIX,
+  EMAIL_PREFIX,
+  OPEN_STATUSES,
+  STATUS_LABEL,
   STATUSES,
   UNSENT_STATUSES,
   type Application,
@@ -130,6 +134,23 @@ export async function getDocument(uid: string, id: string): Promise<Doc> {
     .from(joblowskiRevisions)
     .where(eq(joblowskiRevisions.documentId, id))
     .orderBy(desc(joblowskiRevisions.createdAt))
+  // The jobs whose kept résumé or letter is a version of this document.
+  const jobs = await db
+    .selectDistinct({
+      id: joblowskiApplications.id,
+      company: joblowskiApplications.company,
+      role: joblowskiApplications.role,
+      status: joblowskiApplications.status,
+      url: joblowskiApplications.url,
+      updatedAt: joblowskiApplications.updatedAt,
+    })
+    .from(joblowskiApplications)
+    .innerJoin(
+      joblowskiRevisions,
+      or(eq(joblowskiRevisions.id, joblowskiApplications.resumeRevisionId), eq(joblowskiRevisions.id, joblowskiApplications.letterRevisionId)),
+    )
+    .where(and(eq(joblowskiApplications.ownerUid, uid), eq(joblowskiRevisions.documentId, id)))
+    .orderBy(desc(joblowskiApplications.updatedAt))
   return {
     id: doc.id,
     kind: doc.kind as DocKind,
@@ -141,6 +162,7 @@ export async function getDocument(uid: string, id: string): Promise<Doc> {
     body: doc.body,
     aiNotes: (doc.aiNotes ?? null) as DraftNotes | null,
     derivedFrom: doc.derivedFrom,
+    jobs: jobs.map(({ updatedAt: _, ...j }) => ({ ...j, status: j.status as Status })),
     revisions: revisions.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })),
   }
 }
@@ -258,6 +280,9 @@ export async function listApplications(uid: string): Promise<Application[]> {
     lon: a.lon,
     status: a.status as Status,
     parkedUntil: a.parkedUntil,
+    waitingOn: a.waitingOn,
+    waitingUntil: a.waitingUntil,
+    waitingTime: a.waitingTime,
     dateApplied: a.dateApplied,
     dueDate: a.dueDate,
     notes: a.notes,
@@ -352,6 +377,13 @@ export async function updateApplication(uid: string, id: string, input: Record<s
   const where = has('address') && String(input.address ?? '').trim() !== (app.address ?? '')
     ? await locate(input.address)
     : { columns: {}, located: app.lat !== null }
+  // A wait belongs to the status it was set in: moving on clears it, unless the move sets a new one.
+  const wait: Partial<ReturnType<typeof waitOf>> = has('waitingOn') || has('waitingUntil') || has('waitingTime')
+    ? waitOf(input.waitingOn, input.waitingUntil, input.waitingTime)
+    : status !== app.status ? { waitingOn: null, waitingUntil: null, waitingTime: null } : {}
+  const startsWaiting = wait.waitingOn != null &&
+    (wait.waitingOn !== app.waitingOn || wait.waitingUntil !== app.waitingUntil || wait.waitingTime !== app.waitingTime)
+
   let dateApplied = has('dateApplied') ? optionalDate(input.dateApplied, 'Date applied') : app.dateApplied
   if (justApplied && !dateApplied) dateApplied = today()
 
@@ -366,6 +398,7 @@ export async function updateApplication(uid: string, id: string, input: Record<s
       ...where.columns,
       status,
       parkedUntil: status !== 'parked' ? null : has('parkedUntil') ? optionalDate(input.parkedUntil, 'Parked until') : app.parkedUntil,
+      ...wait,
       dateApplied,
       dueDate: has('dueDate') ? optionalDate(input.dueDate, 'Due date') : app.dueDate,
       notes: has('notes') ? String(input.notes ?? '').slice(0, 20_000) : app.notes,
@@ -380,7 +413,40 @@ export async function updateApplication(uid: string, id: string, input: Record<s
       throw err
     })
   if (status !== app.status) await db.insert(joblowskiStatusEvents).values({ applicationId: id, ownerUid: uid, status })
-  return { ok: true, located: where.located }
+  // Said when the wait is new or moved, so the calendar only gets an entry you set.
+  let calendar: string | null = null
+  if (startsWaiting) {
+    const note = `Waiting on ${wait.waitingOn}${wait.waitingUntil ? `, until ${wait.waitingUntil}${wait.waitingTime ? ` ${wait.waitingTime}` : ''}` : ''}`
+    await db.insert(joblowskiStatusEvents).values({ applicationId: id, ownerUid: uid, status: null, note })
+    const add = joblowskiHost().addToCalendar
+    if (add && wait.waitingUntil && wait.waitingTime) {
+      const company = has('company') ? text(input.company, 'Company', 200) : app.company
+      const role = has('role') ? text(input.role, 'Role', 300) : app.role
+      const place = (has('address') ? optionalText(input.address, 300) : app.address) ?? (has('location') ? optionalText(input.location, 200) : app.location)
+      calendar = await add(uid, {
+        title: `${company}: ${wait.waitingOn} (${role})`,
+        date: wait.waitingUntil,
+        time: wait.waitingTime,
+        location: place,
+        notes: [url, `/joblowski?tab=tracker&job=${id}`].filter(Boolean).join('\n'),
+      }).then(() => 'added', (err) => `Not added to the calendar: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  return { ok: true, located: where.located, calendar }
+}
+
+/**
+ * What a job waits on, the day the wait ends, and the time on that day if it is
+ * an appointment. A day with nothing named waits on "something"; nothing at all clears the wait.
+ */
+function waitOf(on: unknown, until: unknown, at: unknown): { waitingOn: string | null; waitingUntil: string | null; waitingTime: string | null } {
+  const waitingUntil = optionalDate(until, 'Waiting until')
+  const what = optionalText(on, 200)
+  if (!what && !waitingUntil) return { waitingOn: null, waitingUntil: null, waitingTime: null }
+  const time = optionalText(at, 5)
+  if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new JoblowskiError('A time is HH:MM')
+  if (time && !waitingUntil) throw new JoblowskiError('A time needs a day')
+  return { waitingOn: what ?? 'something', waitingUntil, waitingTime: time }
 }
 
 /** Back to the status the job had before it was parked; one parked straight from a search returns as saved. */
@@ -406,6 +472,11 @@ export async function wakeParked(uid: string): Promise<void> {
     .from(joblowskiApplications)
     .where(and(eq(joblowskiApplications.ownerUid, uid), eq(joblowskiApplications.status, 'parked'), lte(joblowskiApplications.parkedUntil, sql`CURRENT_DATE`)))
   for (const { id } of due) await unparkApplication(uid, id)
+  // A wait whose day has come is over: the to-do is back.
+  await db
+    .update(joblowskiApplications)
+    .set({ waitingOn: null, waitingUntil: null, waitingTime: null })
+    .where(and(eq(joblowskiApplications.ownerUid, uid), lte(joblowskiApplications.waitingUntil, sql`CURRENT_DATE`)))
 }
 
 /** A line in the job's history that is not a status change: "took the test", "second interview". */
@@ -418,6 +489,51 @@ export async function logNote(uid: string, id: string, input: { note?: unknown; 
   const [row] = await db.insert(joblowskiStatusEvents).values({ applicationId: id, ownerUid: uid, status: null, note, at }).returning({ id: joblowskiStatusEvents.id })
   await db.update(joblowskiApplications).set({ updatedAt: new Date() }).where(eq(joblowskiApplications.id, id))
   return { id: row.id }
+}
+
+/** Jobs an email can be filed with, open ones first, then the most recently touched. */
+export async function jobsToFileTo(uid: string): Promise<{ id: string; label: string; company: string }[]> {
+  await wakeParked(uid)
+  const apps = await db
+    .select({ id: joblowskiApplications.id, company: joblowskiApplications.company, role: joblowskiApplications.role, status: joblowskiApplications.status })
+    .from(joblowskiApplications)
+    .where(eq(joblowskiApplications.ownerUid, uid))
+    .orderBy(desc(joblowskiApplications.updatedAt))
+  const open = (s: string) => (OPEN_STATUSES as string[]).includes(s)
+  return [...apps.filter((a) => open(a.status)), ...apps.filter((a) => !open(a.status))].map((a) => ({
+    id: a.id,
+    company: a.company,
+    label: `${a.company} – ${a.role}${open(a.status) ? '' : ` (${STATUS_LABEL[a.status as Status] ?? a.status})`}`,
+  }))
+}
+
+/**
+ * An email kept in the job's history, so it can leave the mailbox: the first
+ * line says who wrote and about what, the rest is the email, opened on demand.
+ */
+export async function fileEmail(uid: string, id: string, email: { title: string; from: string; date: string | null; body: string }) {
+  const app = await ownedApplication(uid, id)
+  const who = email.from.replace(/\s*<[^>]*>\s*$/, '').trim() || email.from
+  const head = `${EMAIL_PREFIX}${who}: ${email.title}`.replace(/[\r\n]+/g, ' ').slice(0, 300)
+  const note = `${head}\n\n${email.body.trim()}`.slice(0, 100_000)
+  const at = email.date && /^\d{4}-\d{2}-\d{2}$/.test(email.date) ? new Date(`${email.date}T12:00:00`) : new Date()
+  await db.insert(joblowskiStatusEvents).values({ applicationId: id, ownerUid: uid, status: null, note, at })
+  await db.update(joblowskiApplications).set({ updatedAt: new Date() }).where(eq(joblowskiApplications.id, id))
+  return { label: `${app.company} – ${app.role}` }
+}
+
+/**
+ * A document kept elsewhere (janki: in Reading) linked from the job: the
+ * first line is its title, the second where to open it, the third who wrote it.
+ */
+export async function fileDocument(uid: string, id: string, doc: { title: string; url: string; byline?: string | null }) {
+  const app = await ownedApplication(uid, id)
+  const flat = (s: string) => s.replace(/[\r\n]+/g, ' ').trim()
+  if (!/^(\/|https?:\/\/)/.test(doc.url)) throw new JoblowskiError('A document needs an address to open it at')
+  const note = [`${DOC_PREFIX}${flat(doc.title) || '(untitled)'}`.slice(0, 300), flat(doc.url).slice(0, 2000), flat(doc.byline ?? '').slice(0, 300)].join('\n')
+  await db.insert(joblowskiStatusEvents).values({ applicationId: id, ownerUid: uid, status: null, note })
+  await db.update(joblowskiApplications).set({ updatedAt: new Date() }).where(eq(joblowskiApplications.id, id))
+  return { label: `${app.company} – ${app.role}` }
 }
 
 /** Only a note can go; the status changes are the record. */

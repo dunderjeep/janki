@@ -22,10 +22,45 @@ export type Send = {
   put: (uid: string, target: string, item: { title: string; body: string; when?: string }) => Promise<void>
 }
 
+/**
+ * Filing an email as reference: something to keep and find again, not to do.
+ * The host keeps it (janki: a note, shown on the page of the place chosen) and
+ * may add a someday/maybe item with it. Mail then archives the email.
+ */
+export type ReferencePlace = {
+  key: string
+  label: string
+  /** Heading within the Reference picker. */
+  group?: string
+  /**
+   * A row of its own beside Reference, searched by typing, for places too many
+   * to scroll (janki: "Job", the jobs in Joblowski). Words to match the email
+   * by (a company name) go in `match`.
+   */
+  section?: string
+  match?: string[]
+}
+
+export type Reference = {
+  /** Where a reference can go; the first is the catch-all for "not sure where". */
+  places: (uid: string) => Promise<ReferencePlace[]>
+  put: (uid: string, place: string, item: { title: string; body: string; from: string; date: string | null; someday?: string }) => Promise<{ label: string }>
+}
+
+/**
+ * Reading later: the host keeps the email whole as something to read (janki:
+ * in Reading). Mail then deletes it from the mailbox.
+ */
+export type ReadLater = {
+  put: (uid: string, item: { title: string; from: string; date: Date | null; html: string | null; text: string; messageId: string | null }) => Promise<void>
+}
+
 export type MailHost = BaseHost & {
   /** 32 bytes for AES-256-GCM. Change it and every saved password must be entered again. */
   secretKey: () => Uint8Array
   send?: Send
+  reference?: Reference
+  reading?: ReadLater
 }
 
 const slot = defineHost<MailHost>('Mail')

@@ -15,7 +15,7 @@
  * The dailies are notes at daily/YYYY-MM-DD.org (the notes/ package). Ticking a
  * box edits the note; see setRoutineItem.
  */
-import { createNote, dayAgenda, editText, noteAt, notesUnder, orgText, replaceNoteText, textSha, type TextSave } from 'notes/server'
+import { createNote, editText, noteAt, notesUnder, orgText, replaceNoteText, textSha, type TextSave } from 'notes/server'
 import { CHECKBOX, setCheckbox } from './orgChecklist'
 
 export { CHECKBOX }
@@ -54,6 +54,8 @@ export type Daily = { date: string; file: string; items: DailyItem[] }
 export function normaliseItem(raw: string): string {
   return raw
     .replace(ORG_LINK, (_, a, b) => a || b || '')
+    // A progress cookie, `pomodoros [1/3]`, is today's count, not the item's name.
+    .replace(/\s*\[(\d+\/\d+|\d+%)\]\s*$/, '')
     // Org emphasis. `/italic/` is deliberately left alone — a slash is ordinary
     // punctuation here ("apply for job/search") and stripping it merges items
     // that really are different.
@@ -321,14 +323,16 @@ export async function setRoutineItem(did: string, line: number, raw: string, wan
 
 export type CreatedDaily = { file: string; created: boolean }
 
-/** The horizon notes whose items for today go into a new daily's "Scheduled Tasks". */
-const SCHEDULE_FROM = ['this_week.org', 'this_month.org', 'this_year.org']
-
 /**
- * Today's daily, made as C-c n D made it: the title, then Templates/routine.org,
- * then "** Scheduled Tasks" holding today's agenda lines from this week, this
- * month and this year, then "** Notes". Idempotent: a daily with anything in it
- * is left as it is, and one holding only its title is filled.
+ * A new daily: its title, then Templates/routine.org, which is now only what
+ * the journal itself holds (erklæringer, nulltime, Anmeldelse). Everything
+ * that used to be copied in each morning has its own panel: the routine,
+ * the areas to consider, the day's goals, the random word, principles. Their
+ * sections are added to the day only when used: a tick, a goal, a word.
+ *
+ * The review asks about the day's principle, by name and linked.
+ * Idempotent: a daily with anything in it is left as it is, and one holding
+ * only its title is filled.
  */
 export async function createDaily(did: string, now = new Date(), day?: string): Promise<CreatedDaily> {
   const date = day ?? todayString(now)
@@ -338,10 +342,17 @@ export async function createDaily(did: string, now = new Date(), day?: string): 
   if (existing && !titleOnly) return { file: path, created: false }
 
   const template = await noteAt(did, 'Templates/routine.org')
-  const routine = template ? orgText(template.note).replace(/^#\+title:[^\n]*\n?/, '') : ''
-  const { AGENDA_OPTIONS } = await import('./orgAgenda')
-  const sched = (await dayAgenda(did, SCHEDULE_FROM, date, date, AGENDA_OPTIONS)).map((e) => `\n** TODO ${e.text}`).join('')
-  const text = `#+title: ${date}\n${routine}\n** Scheduled Tasks\n${sched}\n** Notes\n`
+  const body = template ? orgText(template.note).replace(/^#\+title:[^\n]*\n?/, '') : '* erklæringer\n\n* nulltime\n\n* Anmeldelse\n'
+  const lines = `#+title: ${date}\n${body}`.replace(/\n+$/, '').split('\n')
+
+  const principles = await noteAt(did, 'principles.org')
+  const review = lines.findIndex((l) => /^\*+ +(?:TODO\s+)?Anmeldelse\b/.test(l))
+  if (principles && review >= 0) {
+    const { principleFor, principlesIn } = await import('./principles/text')
+    const p = principleFor(principlesIn(orgText(principles.note)), date)
+    if (p) lines.splice(review + 1, 0, `- did I practise [[id:${p.id}][${stripLinks(p.raw)}]]? how early did I notice?`)
+  }
+  const text = lines.join('\n') + '\n'
   if (existing) await editText(did, path, () => text)
   else await createNote(did, path, text)
   return { file: path, created: true }

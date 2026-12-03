@@ -1,0 +1,29 @@
+# Never uploaded to Railway, whatever .gitignore says.
+# (FINN is uploaded since 2026-11-29: personal use on the private Railway
+# project, behind sign-in and FINN_OWNER. It stays gitignored and out of the
+# public export; never publish it or offer it to others.) It is gitignored, so
+# it is let back in here: .railwayignore overrides .gitignore.
+!app/src/lib/finn/
+!app/src/app/finn/
+!app/src/app/api/finn/
+private/
+docs/resume.pdf
+docs/application_text.txt
+docs/JobAdvertisement_*.pdf
+# the root books/ folder only (not reading/src/books)
+/books/
+images/
+assets/
+temp/
+*.epub
+How to Prove It*
+*.session.sql
+.env
+.env.local
+.env.*.local
+**/.env.local
+.claude/
+node_modules/
+**/node_modules/
+**/.next*/
+.git/

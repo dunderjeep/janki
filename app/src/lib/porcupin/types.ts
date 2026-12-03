@@ -13,6 +13,10 @@ export type PinView = {
   title: string | null
   description: string | null
   sourceUrl: string | null
+  /** Blurred wherever it is shown small, until asked. */
+  nsfw: boolean
+  /** A GIF or animated WebP, shown as the file itself so it moves. */
+  animated: boolean
   createdAt: string
   boardIds: string[]
   links: PinLink[]
@@ -20,7 +24,7 @@ export type PinView = {
 
 export type BoardView = { id: string; name: string }
 
-export type LinkedPin = Pick<PinView, 'id' | 'title' | 'filename'>
+export type LinkedPin = Pick<PinView, 'id' | 'title' | 'filename' | 'nsfw'>
 
 export const GRAPH_NAMES: Record<GraphName, string> = { focus: 'Focus', quilt: 'Quilt' }
 

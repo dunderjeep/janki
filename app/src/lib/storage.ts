@@ -6,6 +6,10 @@
  *   MINIO_ACCESS_KEY = minioadmin
  *   MINIO_SECRET_KEY = minioadmin
  *   MINIO_BUCKET     = janki-media
+ *   MINIO_REGION / MINIO_PATH_STYLE = 'auto' / 'false' for Railway's buckets
+ *   MEDIA_PUBLIC_BASE = where browsers load janki-media objects from: by
+ *                      default MinIO itself (its public bucket); on Railway
+ *                      /media, the signed-in route that reads them through.
  */
 import {
   S3Client,
@@ -17,15 +21,20 @@ import path from 'path'
 
 const ENDPOINT = process.env.MINIO_ENDPOINT ?? 'http://localhost:9002'
 const BUCKET   = process.env.MINIO_BUCKET   ?? 'janki-media'
+export const MEDIA_BUCKET = BUCKET
+const MEDIA_PUBLIC_BASE = (process.env.MEDIA_PUBLIC_BASE ?? `${ENDPOINT}/${BUCKET}`).replace(/\/+$/, '')
 
 export const s3 = new S3Client({
   endpoint:        ENDPOINT,
-  region:          'us-east-1',   // MinIO accepts any region value
+  // MinIO accepts any region; Railway's buckets want 'auto' (MINIO_REGION).
+  region:          process.env.MINIO_REGION ?? 'us-east-1',
   credentials: {
     accessKeyId:     process.env.MINIO_ACCESS_KEY ?? 'minioadmin',
     secretAccessKey: process.env.MINIO_SECRET_KEY ?? 'minioadmin',
   },
-  forcePathStyle: true,           // Required for MinIO path-style URLs
+  // MinIO needs path-style URLs; Railway's buckets use virtual-host style
+  // (MINIO_PATH_STYLE=false).
+  forcePathStyle: process.env.MINIO_PATH_STYLE !== 'false',
 })
 
 // ── Extension mapping ─────────────────────────────────────────────────────────
@@ -77,8 +86,7 @@ export async function uploadMedia(
     ContentType: mimeType,
   }))
 
-  // MinIO path-style public URL
-  const url = `${ENDPOINT}/${BUCKET}/${key}`
+  const url = `${MEDIA_PUBLIC_BASE}/${key}`
   return { url, key }
 }
 

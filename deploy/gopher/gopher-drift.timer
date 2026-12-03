@@ -1,0 +1,11 @@
+[Unit]
+Description=Gopher drift check, daily
+
+[Timer]
+OnCalendar=*-*-* 08:15
+# A laptop is often off at 08:15: run at the next boot instead.
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

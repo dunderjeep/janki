@@ -5,7 +5,8 @@
  *   - headings sized by level, TODO/DONE coloured;
  *   - `- [ ]` checkboxes are real checkboxes: click to tick;
  *   - [[id:…][description]] links show only their description until the cursor
- *     goes into them, and Ctrl/Cmd+click follows one;
+ *     goes into them (arrow keys, or a click while it is open); a click follows one,
+ *     as mouse-1 does in org;
  *   - property drawers, planning lines and #+ keywords are dimmed;
  *   - Ctrl/Cmd+K asks for a note and inserts a link to it (org-roam-node-insert).
  * The text is the org text, unchanged: what you type is what is saved.
@@ -23,18 +24,18 @@ const DIM = /^\s*(:[A-Za-z_+-]+:.*|#\+.*|(SCHEDULED|DEADLINE|CLOSED):.*)$/
 const theme = EditorView.theme({
   '&': { fontSize: '16px', backgroundColor: 'transparent' },
   '&.cm-focused': { outline: 'none' },
-  '.cm-scroller': { fontFamily: "ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: '1.65' },
-  '.cm-content': { padding: '1rem 0 40vh', caretColor: '#0369a1' },
-  '.cm-cursor': { borderLeftColor: '#0369a1', borderLeftWidth: '2px' },
+  '.cm-scroller': { fontFamily: "var(--theme-sans, ui-sans-serif), system-ui, -apple-system, 'Segoe UI', sans-serif", lineHeight: '1.65' },
+  '.cm-content': { padding: '1rem 0 40vh', caretColor: 'rgb(var(--c-sky-700, 3 105 161))' },
+  '.cm-cursor': { borderLeftColor: 'rgb(var(--c-sky-700, 3 105 161))', borderLeftWidth: '2px' },
   '.org-h1': { fontSize: '1.3em', fontWeight: '700' },
   '.org-h2': { fontSize: '1.12em', fontWeight: '650' },
   '.org-h3, .org-h4': { fontWeight: '600' },
-  '.org-todo': { color: '#b91c1c', fontWeight: '600', fontSize: '0.85em' },
-  '.org-done': { color: '#15803d', fontWeight: '600', fontSize: '0.85em' },
-  '.org-dim': { color: '#9ca3af', fontSize: '0.85em' },
-  '.org-link': { color: '#0369a1', textDecoration: 'underline', textDecorationColor: '#bae6fd', cursor: 'pointer' },
-  '.org-checked': { color: '#9ca3af', textDecoration: 'line-through' },
-  '.org-box': { margin: '0 0.35em 0 0', verticalAlign: '-0.1em', cursor: 'pointer', accentColor: '#0369a1' },
+  '.org-todo': { color: 'rgb(var(--c-red-700, 185 28 28))', fontWeight: '600', fontSize: '0.85em' },
+  '.org-done': { color: 'rgb(var(--c-green-700, 21 128 61))', fontWeight: '600', fontSize: '0.85em' },
+  '.org-dim': { color: 'rgb(var(--c-gray-400, 156 163 175))', fontSize: '0.85em' },
+  '.org-link': { color: 'rgb(var(--c-sky-700, 3 105 161))', textDecoration: 'underline', textDecorationColor: 'rgb(var(--c-sky-200, 186 230 253))', cursor: 'pointer' },
+  '.org-checked': { color: 'rgb(var(--c-gray-400, 156 163 175))', textDecoration: 'line-through' },
+  '.org-box': { margin: '0 0.35em 0 0', verticalAlign: '-0.1em', cursor: 'pointer', accentColor: 'rgb(var(--c-sky-700, 3 105 161))' },
 })
 
 /**
@@ -149,6 +150,8 @@ export type OrgEditorHandle = {
   focus: () => void
   /** Replaces the whole text, keeping the cursor where it can. */
   setText: (text: string) => void
+  /** Scrolls the nth heading (1-based, as notes.headings.idx counts them) to the top and puts the cursor on it. */
+  revealHeading: (n: number) => void
 }
 
 const OrgEditor = forwardRef<OrgEditorHandle, {
@@ -160,7 +163,9 @@ const OrgEditor = forwardRef<OrgEditorHandle, {
   onFollow?: (target: string) => void
   onSave?: () => void
   placeholderText?: string
-}>(function OrgEditor({ initial, onChange, onLinkRequest, onFollow, onSave, placeholderText }, ref) {
+  /** The host's classes: its height. A full page by default. */
+  className?: string
+}>(function OrgEditor({ initial, onChange, onLinkRequest, onFollow, onSave, placeholderText, className }, ref) {
   const host = useRef<HTMLDivElement>(null)
   const view = useRef<EditorView | null>(null)
   const handlers = useRef({ onChange, onLinkRequest, onFollow, onSave })
@@ -182,11 +187,22 @@ const OrgEditor = forwardRef<OrgEditorHandle, {
       orgLook,
       EditorView.updateListener.of((u) => { if (u.docChanged) handlers.current.onChange(u.state.doc.toString()) }),
       EditorView.domEventHandlers({
-        click: (e) => {
+        // On mousedown, so the cursor never lands in the link and unfolds it.
+        // A link already unfolded (the cursor is in it, its brackets showing)
+        // takes clicks as text, so it can still be edited; Ctrl/Cmd+click
+        // follows even then.
+        mousedown: (e, v) => {
+          if (e.button !== 0 || e.shiftKey || e.altKey) return false
           const el = (e.target as HTMLElement).closest('.org-link') as HTMLElement | null
-          if (!el || !(e.ctrlKey || e.metaKey)) return false
+          if (!el || !handlers.current.onFollow) return false
+          const pos = v.posAtDOM(el)
+          const line = v.state.doc.lineAt(pos)
+          const at = pos - line.from
+          const open = [...line.text.matchAll(LINK)].some((m) =>
+            m.index! <= at && at <= m.index! + m[0].length && cursorIn(v, line.from + m.index!, line.from + m.index! + m[0].length))
+          if (open && !(e.ctrlKey || e.metaKey)) return false
           e.preventDefault()
-          handlers.current.onFollow?.(el.dataset.target ?? '')
+          handlers.current.onFollow(el.dataset.target ?? '')
           return true
         },
       }),
@@ -213,9 +229,38 @@ const OrgEditor = forwardRef<OrgEditorHandle, {
       const at = Math.min(v.state.selection.main.head, text.length)
       v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: text }, selection: { anchor: at } })
     },
+    revealHeading: (n) => {
+      const v = view.current
+      if (!v) return
+      let pos = 0
+      if (n > 0) {
+        let seen = 0
+        for (let i = 1; i <= v.state.doc.lines; i++) {
+          const line = v.state.doc.line(i)
+          if (/^\*+\s/.test(line.text) && ++seen === n) { pos = line.from; break }
+        }
+      }
+      v.dispatch({ selection: { anchor: pos } })
+      // Scroll only the box the editor sits in (CodeMirror's own scrollIntoView
+      // would scroll the window too, pushing the page's header out of sight).
+      v.requestMeasure({
+        read: (view) => {
+          let box: HTMLElement | null = view.dom.parentElement
+          while (box && !/(auto|scroll)/.test(getComputedStyle(box).overflowY)) box = box.parentElement
+          const lineTop = view.lineBlockAt(pos).top + view.documentTop
+          return { box, lineTop }
+        },
+        write: ({ box, lineTop }) => {
+          if (box) box.scrollTop += lineTop - box.getBoundingClientRect().top - 24
+          // A page that scrolls as a whole (the daily): only if the heading is out of sight.
+          else if (lineTop < 80 || lineTop > window.innerHeight - 40) window.scrollBy({ top: lineTop - 80 })
+        },
+      })
+      v.contentDOM.focus({ preventScroll: true })
+    },
   }), [])
 
-  return <div ref={host} className="min-h-[60vh]" />
+  return <div ref={host} className={className ?? 'min-h-[60vh]'} />
 })
 
 export default OrgEditor

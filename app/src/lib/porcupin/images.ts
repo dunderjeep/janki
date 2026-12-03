@@ -67,7 +67,7 @@ export const THUMB_WIDTH = 640
  * anti-fingerprinting setting), and then the thumbnail is stripes. Also its
  * upright size, which is what the board lays out by. Null if sharp cannot read it.
  */
-export async function makeThumb(bytes: Buffer): Promise<{ thumb: Buffer; width: number; height: number } | null> {
+export async function makeThumb(bytes: Buffer): Promise<{ thumb: Buffer; width: number; height: number; animated: boolean } | null> {
   try {
     const { data, info } = await sharp(bytes, { animated: false, limitInputPixels: 268_402_689 })
       .rotate()
@@ -79,9 +79,43 @@ export async function makeThumb(bytes: Buffer): Promise<{ thumb: Buffer; width: 
     const upright = (meta.orientation ?? 1) >= 5
     const width = (upright ? meta.height : meta.width) ?? info.width
     const height = (upright ? meta.width : meta.height) ?? info.height
-    return { thumb: data, width, height }
+    return { thumb: data, width, height, animated: (meta.pages ?? 1) > 1 }
   } catch {
     return null
+  }
+}
+
+export const ORIGINAL_MAX_SIDE = 2000
+
+/**
+ * The copy of an upload that is kept as "the original": turned upright, at
+ * most 2000 px on its longest side, with its metadata (EXIF, GPS, XMP) gone.
+ * Photos become JPEG; a picture with transparency stays (or becomes) PNG.
+ * GIFs, and any other picture with more than one frame, are kept byte for
+ * byte, because the board plays them from this file. So is anything sharp
+ * cannot read. Its width and height are what was stored, or null when kept as is.
+ */
+export async function makeOriginal(
+  bytes: Buffer,
+  contentType: string,
+): Promise<{ bytes: Buffer; contentType: string; width: number | null; height: number | null }> {
+  const asIs = { bytes, contentType, width: null, height: null }
+  if (contentType === 'image/gif') return asIs
+  try {
+    const meta = await sharp(bytes, { limitInputPixels: 268_402_689 }).metadata()
+    if ((meta.pages ?? 1) > 1) return asIs
+    const img = sharp(bytes, { animated: false, limitInputPixels: 268_402_689 })
+      .rotate()
+      .resize({ width: ORIGINAL_MAX_SIDE, height: ORIGINAL_MAX_SIDE, fit: 'inside', withoutEnlargement: true })
+    // A PNG stays a PNG: Sketch's renders and screenshots are line art and text,
+    // which JPEG blurs. Photos (JPEG, WebP, HEIC…) become JPEG.
+    const png = contentType === 'image/png' || meta.format === 'png' || !!meta.hasAlpha
+    const { data, info } = png
+      ? await img.png({ compressionLevel: 9 }).toBuffer({ resolveWithObject: true })
+      : await img.jpeg({ quality: 85, mozjpeg: true }).toBuffer({ resolveWithObject: true })
+    return { bytes: data, contentType: png ? 'image/png' : 'image/jpeg', width: info.width, height: info.height }
+  } catch {
+    return asIs
   }
 }
 
@@ -98,6 +132,12 @@ export async function deleteImages(keys: (string | null)[]): Promise<void> {
       key ? [s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key })).catch(() => {})] : [],
     ),
   )
+}
+
+/** A stored image's bytes, whole (for making a published copy of it). */
+export async function readImage(key: string): Promise<Buffer> {
+  const obj = await s3.send(new GetObjectCommand({ Bucket: BUCKET, Key: key }))
+  return Buffer.from(await obj.Body!.transformToByteArray())
 }
 
 export async function openImage(key: string) {

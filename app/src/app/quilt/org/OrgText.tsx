@@ -17,7 +17,14 @@ const LINK = /\[\[([^\]]+)\](?:\[([^\]]+)\])?\]/g
 const EMPHASIS = /(^|[\s(])(\*[^*\s][^*]*?\*|=[^=\s][^=]*?=|~[^~\s][^~]*?~)(?=$|[\s.,;:!?)])/g
 const TODO = /^(TODO|NEXT|WAIT|WAITING|DONE|CANCELLED|CANCELED|HOLD)\s+/
 
-type Follow = { onFollow: (id: string) => void; known: (id: string) => boolean }
+type Follow = {
+  onFollow: (id: string) => void
+  known: (id: string) => boolean
+  /** The note a `file:` link opens, if that file is on the graph. */
+  fileId?: (target: string) => string | null
+  /** When given, every id: and file: link is a button that hands over its raw target. */
+  onLink?: (target: string) => void
+}
 
 function emphasis(text: string, key: string): ReactNode[] {
   const out: ReactNode[] = []
@@ -45,8 +52,14 @@ function inline(text: string, f: Follow, key: string): ReactNode[] {
     out.push(...emphasis(text.slice(last, m.index), `${key}t${i}`))
     const [target, desc] = [m[1], m[2] ?? m[1]]
     const k = `${key}l${i++}`
-    if (target.startsWith('id:')) {
-      const id = target.slice(3)
+    const fileId = target.startsWith('file:') ? f.fileId?.(target) ?? null : null
+    if (f.onLink && /^(id|file):/.test(target)) {
+      out.push(<button key={k} onClick={() => f.onLink!(target)} title={target}
+        className="text-indigo-700 underline decoration-indigo-300 underline-offset-2 hover:decoration-indigo-600">
+        {desc}
+      </button>)
+    } else if (target.startsWith('id:') || fileId) {
+      const id = fileId ?? target.slice(3)
       out.push(f.known(id)
         ? <button key={k} onClick={() => f.onFollow(id)}
             className="text-indigo-700 underline decoration-indigo-300 underline-offset-2 hover:decoration-indigo-600">
@@ -66,8 +79,8 @@ function inline(text: string, f: Follow, key: string): ReactNode[] {
   return out
 }
 
-export default function OrgText({ text, onFollow, known }: { text: string } & Follow) {
-  const f = { onFollow, known }
+export default function OrgText({ text, onFollow, known, fileId, onLink }: { text: string } & Follow) {
+  const f = { onFollow, known, fileId, onLink }
   const lines = text.split('\n')
   const out: ReactNode[] = []
 

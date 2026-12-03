@@ -12,6 +12,8 @@ import * as bankiSchema from './schema/banki'
 import * as bokkiSchema from './schema/bokki'
 import * as porcupinSchema from './schema/porcupin'
 import * as scatterbrainSchema from './schema/scatterbrain'
+import * as sketchSchema from './schema/sketch'
+import * as sitesSchema from './schema/sites'
 import * as joblowskiSchema from 'joblowski/schema'
 import * as nutrilabelSchema from 'nutrilabel/schema'
 
@@ -33,7 +35,7 @@ function buildDb() {
   })
 
   return drizzle(pool, {
-    schema: { ...jankiSchema, ...authSchema, ...bankiSchema, ...bokkiSchema, ...porcupinSchema, ...scatterbrainSchema, ...joblowskiSchema, ...nutrilabelSchema },
+    schema: { ...jankiSchema, ...authSchema, ...bankiSchema, ...bokkiSchema, ...porcupinSchema, ...scatterbrainSchema, ...sketchSchema, ...sitesSchema, ...joblowskiSchema, ...nutrilabelSchema },
     logger: process.env.NODE_ENV === 'development',
   })
 }
@@ -55,5 +57,7 @@ export * from './schema/banki'
 export * from './schema/bokki'
 export * from './schema/porcupin'
 export * from './schema/scatterbrain'
+export * from './schema/sketch'
+export * from './schema/sites'
 export * from 'joblowski/schema'
 export * from 'nutrilabel/schema'

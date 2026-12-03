@@ -3,7 +3,9 @@
  * keeps mailbox passwords encrypted (MAIL_SECRET_KEY, 32 bytes in base64),
  * and Next as the place an email can be sent to: as a task (a TODO in Life,
  * with the email's text under it, held until a day if asked), or into Next's
- * inbox to be decided there.
+ * inbox to be decided there. A reference is kept as a note on the page of
+ * the front or project it belongs to (see lib/reference). "Read later" puts
+ * the email, whole, on the reading list in Reading.
  * Imported for its side effect by the Mail page and API, and the sync timer.
  */
 import { auth } from '@/auth'
@@ -12,7 +14,10 @@ import { getProperty, updateNoteAt } from 'notes/server'
 import { capture, pathOf, snooze } from '@/lib/chains/gtd'
 import { addHeading } from '@/lib/chains/notesChains'
 import { didForUser } from '@/lib/notesHost'
+import { fileReference, referencePlaces } from '@/lib/reference'
 import { setMailHost, type MailDb } from 'mail/server'
+import '@/lib/readingHost'
+import { addDocument } from 'reading/server'
 
 function secretKey(): Uint8Array {
   const raw = process.env.MAIL_SECRET_KEY
@@ -42,6 +47,25 @@ setMailHost({
         if (h) h.body = item.body.split('\n').map((l) => (l ? `  ${l}` : l)).join('\n')
       })
       if (item.when) await snooze(did, 'life', id, item.when)
+    },
+  },
+  reference: {
+    places: async (uid) => {
+      const did = await didForUser(uid)
+      return did ? referencePlaces(uid, did) : []
+    },
+    put: async (uid, place, item) => {
+      const did = await didForUser(uid)
+      if (!did) throw new Error('Link a Bluesky account to keep references')
+      return fileReference(uid, did, place, item)
+    },
+  },
+  reading: {
+    put: async (uid, item) => {
+      await addDocument(uid, {
+        title: item.title, byline: item.from, source: 'mail', sourceRef: item.messageId,
+        kind: item.html?.trim() ? 'html' : 'text', body: item.html?.trim() ? item.html : item.text, writtenAt: item.date,
+      })
     },
   },
 })

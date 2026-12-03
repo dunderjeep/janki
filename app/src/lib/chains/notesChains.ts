@@ -61,6 +61,7 @@ function flatten(note: NoteRecord): FlatHeading[] {
       closed: h.closed ? timestampText(h.closed) : null,
       ordered: notNil(inherited),
       purpose: getProperty(h, 'PURPOSE'),
+      touched: getProperty(h, 'TOUCHED'),
       signal: getProperty(h, 'SIGNAL'),
       workspace: getProperty(h, 'WORKSPACE'),
       links: ids('LINKS'),

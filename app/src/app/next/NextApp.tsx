@@ -1,7 +1,8 @@
 'use client'
 
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
+import { ResizeHandle, usePanelWidth } from '@/components/ResizeHandle'
 import ChainTree from '@/components/chains/ChainTree'
 import { ProjectDocs } from '@/components/chains/docs'
 import { ActionLinks, api, chainOp, FlashBar, message, NextList, PopCard, useNextActions } from '@/components/chains/NextList'
@@ -9,17 +10,31 @@ import { LinkChips } from '@/components/chains/links'
 import { StepBar } from '@/components/chains/StepBar'
 import {
   applyFilter, CalendarPlanner, CaptureBox, DEFAULT_CONTEXTS, FilterBar, InboxTab, NO_FILTER, placesIn, ReviewTab, SomedayTab, TaskTools,
-  TrashList, useInbox, ProjectsPanel, projectsOf, EditableTitle, NextSearch,
+  TrashList, useInbox, ProjectsPanel, projectsOf, projectHref, EditableTitle, NextSearch,
   type Filter,
 } from '@/components/chains/gtd'
 import type { OverallView } from '@/lib/chains/store'
 import { BLANK_NODE, type ChainNode, type NextAction } from '@/lib/chains/tree'
+import type { Project } from '@/components/chains/gtd'
 import NewDailyButton from '@/components/org/NewDailyButton'
+import RoutinePanel from '@/components/routine/RoutinePanel'
+import PlanTab from '@/components/plan/PlanTab'
+import DailyApp from '@/app/daily/DailyApp'
+import CalendarTab from '@/components/calendar/CalendarTab'
+import BillsTab from '@/components/bills/BillsTab'
+import ThinkiApp from '@/components/thinki/ThinkiApp'
+import ProjectsBoard from '@/components/chains/ProjectsBoard'
+import ContactsTab from '@/components/contacts/ContactsTab'
+import { PrincipleToday } from '@/components/principles/PrinciplePanel'
+import WordPanel from '@/components/words/WordPanel'
 
 /** A whole domain's outline as one tree, so tasks can move in and out of projects. */
 const rootOf = (key: string, fronts: ChainNode[]): ChainNode => ({ ...BLANK_NODE, id: `root:${key}`, title: '', children: fronts })
 
-type Tab = 'do' | 'inbox' | 'review' | 'someday' | 'outline'
+type Tab = 'daily' | 'do' | 'projects' | 'thinki' | 'contacts' | 'calendar' | 'bills' | 'plan' | 'inbox' | 'review' | 'someday' | 'outline'
+const TABS: Tab[] = ['daily', 'do', 'projects', 'thinki', 'contacts', 'calendar', 'bills', 'plan', 'inbox', 'review', 'someday', 'outline']
+/** The tab last chosen, so Next opens where you left it. */
+const TAB_KEY = 'janki.next.tab'
 
 /**
  * Getting things done: capture into the inbox, process it to zero, then do:
@@ -28,12 +43,33 @@ type Tab = 'do' | 'inbox' | 'review' | 'someday' | 'outline'
  */
 export default function NextApp({ initial }: { initial: OverallView }) {
   const [view, setView] = useState(initial)
+  // The Do tab's side columns, dragged at their inner edges and kept in this browser.
+  const [doLeft, setDoLeft, resetDoLeft] = usePanelWidth('next:do:left', 250, 180, 560)
+  const [doRight, setDoRight, resetDoRight] = usePanelWidth('next:do:right', 320, 260, 720)
+  // The Projects tab's detail pane, on the right on a laptop; dragged at its left edge.
+  const [paneWidth, setPaneWidth, resetPaneWidth] = usePanelWidth('next:projects:pane', 520, 340, 1000)
+  const [boardId, setBoardId] = useState<string | null>(null)
+  // ?tab=contacts&contact=<id> opens that contact (the Daily's people link here).
+  const [contactId, setContactId] = useState<string | null>(null)
+  useEffect(() => { setContactId(new URLSearchParams(window.location.search).get('contact')) }, [])
   const inbox = useInbox()
   const reload = useCallback(async () => setView(await api<OverallView>('/api/chains')), [])
   const reloadInbox = inbox.reload
   const reloadAll = useCallback(async () => { await Promise.all([reload(), reloadInbox()]) }, [reload, reloadInbox])
-  const { items, flash, setFlash, error, done, addStep, reorder, later, park, dismiss } = useNextActions(view.next, reload)
-  const [page, setPage] = useState<Tab>('do')
+  const { items, flash, setFlash, error, done, addStep, reorder, later, park, wait, dismiss } = useNextActions(view.next, reload)
+  const [page, setPageState] = useState<Tab>('do')
+  const setPage = useCallback((t: Tab) => {
+    setPageState(t)
+    try { localStorage.setItem(TAB_KEY, t) } catch { /* private window: it just won't be remembered */ }
+  }, [])
+  // ?tab=plan opens on that tab, for links from elsewhere in janki; else the tab last chosen.
+  useEffect(() => {
+    const asked = new URLSearchParams(window.location.search).get('tab')
+    let kept: string | null = null
+    try { kept = localStorage.getItem(TAB_KEY) } catch { /* no storage */ }
+    const t = [asked, kept].find((x) => x && (TABS as string[]).includes(x))
+    if (t) setPageState(t as Tab)
+  }, [])
   const [filter, setFilter] = useState<Filter>(NO_FILTER)
   const nowItems = useMemo(() => items.filter((a) => a.now && !a.needsStep), [items])
   const [projectId, setProjectId] = useState<string | null>(null)
@@ -73,31 +109,59 @@ export default function NextApp({ initial }: { initial: OverallView }) {
     setPage('outline')
     setFocusId(null)
     setTimeout(() => setFocusId(id), 0)
-  }, [view.index])
+  }, [view.index, setPage])
   const locateAction = useCallback((a: NextAction) => a.id && locate(a.id), [locate])
 
   const shown = view.outline.find((o) => o.domain.key === tab) ?? view.outline[0]
 
+  /** A project's page: its name, why, its whole chain and its documents. The Do tab and the Projects pane both show it. */
+  const projectDetail = (p: Project, close: () => void, className = '', closeLabel = '× all projects', extra?: React.ReactNode) => (
+    <section className={`rounded-xl border border-sky-200 bg-white p-4 ${className}`}>
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs uppercase tracking-wide text-sky-800">{p.domainTitle} project</p>
+          <h2 className="text-lg font-semibold text-gray-900 break-words">
+            <EditableTitle place={p.domain} id={p.front.id} title={p.front.title} onSaved={reload} />
+          </h2>
+          {p.front.purpose && <p className="text-sm text-gray-600 break-words">Why: {p.front.purpose}</p>}
+        </div>
+        <span className="flex shrink-0 flex-wrap justify-end gap-3 text-xs">
+          {extra}
+          <Link href={projectHref(p.front.id)} className="text-sky-800 hover:underline">
+            Open project page
+          </Link>
+          <button className="text-gray-500 hover:text-gray-800" onClick={close}>{closeLabel}</button>
+        </span>
+      </div>
+      <div className="mt-2">
+        <ChainTree domain={p.domain} front={p.front} nextIds={nextIds} needsIds={needsIds} onChanged={reload}
+          index={view.index} fronts={view.outline.find((o) => o.domain.key === p.domain)?.fronts ?? []} domainTitles={domainTitles} />
+      </div>
+      <div className="mt-3 border-t border-gray-100 pt-3">
+        <ProjectDocs key={p.front.id} place={p.domain} project={p.front.id} />
+      </div>
+    </section>
+  )
+
   return (
-    <div className={`mx-auto px-4 py-6 ${page === 'do' ? 'max-w-7xl' : 'max-w-2xl'}`}>
-      <div className="mb-4 flex items-baseline justify-between gap-3">
-        <h1 className="text-2xl font-semibold text-gray-900">Next</h1>
-        <div className="flex items-baseline gap-4">
+    // Every tab uses the whole width on a wide screen; the panels in it are dragged to the size you like.
+    <div className="px-4 py-6 sm:px-6">
+      {/* Next, then the capture box, then the links: one row on a wide screen. */}
+      <div className="mb-3 flex flex-wrap items-start gap-x-4 gap-y-2">
+        <h1 className="pt-1 text-2xl font-semibold text-gray-900">Next</h1>
+        <div className="order-3 w-full min-w-0 md:order-2 md:w-auto md:flex-1">
+          {page !== 'inbox' && <CaptureBox onCaptured={(t, where) => { void reloadInbox(); setFlash({ text: where === 'thinki' ? `In THINKi’s hopper: ${t}` : `In the inbox: ${t}` }) }} />}
+        </div>
+        <div className="order-2 ml-auto flex items-baseline gap-4 pt-2 md:order-3 md:ml-0">
           <NewDailyButton />
           <Link href="/next/capture" className="text-sm text-sky-800 hover:underline" title="A capture page for your phone">Phone capture</Link>
-          <Link href="/dough" className="text-sm text-sky-800 hover:underline">Money fronts →</Link>
+          <Link href="/dough" className="text-sm text-sky-800 hover:underline">Money projects →</Link>
         </div>
       </div>
 
-      {page !== 'inbox' && (
-        <div className="mb-4 rounded-xl border border-gray-200 bg-white p-3">
-          <CaptureBox onCaptured={(t) => { void reloadInbox(); setFlash({ text: `In the inbox: ${t}` }) }} />
-        </div>
-      )}
-
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2 border-b border-gray-200">
       <nav className="flex flex-wrap gap-1 text-sm">
-        {([['do', 'Do'], ['inbox', `Inbox${inboxCount ? ` (${inboxCount})` : ''}`], ['review', 'Weekly review'], ['someday', 'Someday'], ['outline', 'Outline']] as [Tab, string][]).map(([k, label]) => (
+        {([['daily', 'Daily'], ['do', 'Do'], ['projects', 'Projects'], ['thinki', 'THINKi'], ['contacts', 'Contacts'], ['calendar', 'Calendar'], ['bills', 'Bills'], ['plan', 'Plan'], ['inbox', `Inbox${inboxCount ? ` (${inboxCount})` : ''}`], ['review', 'Weekly review'], ['someday', 'Someday'], ['outline', 'Outline']] as [Tab, string][]).map(([k, label]) => (
           <button key={k} onClick={() => { setPage(k); setFlash(null) }}
             className={`-mb-px border-b-2 px-3 py-1.5 ${page === k ? 'border-sky-700 font-medium text-sky-900' : 'border-transparent text-gray-500 hover:text-gray-800'}`}>
             {label}
@@ -122,40 +186,54 @@ export default function NextApp({ initial }: { initial: OverallView }) {
       <FlashBar flash={flash} onClose={() => setFlash(null)} />
 
       {page === 'inbox' && <InboxTab inbox={inbox} places={places} knownContexts={knownContexts} onChanged={reload} />}
-      {page === 'review' && <ReviewTab stuck={stuck} inboxCount={inboxCount} goInbox={() => setPage('inbox')} onChanged={reloadAll} />}
+      {page === 'review' && <ReviewTab stuck={stuck} inboxCount={inboxCount} goInbox={() => setPage('inbox')} onChanged={reloadAll}
+        onOpen={(place, id, title) => {
+          if (place === 'inbox') { setPage('inbox'); return }
+          if (view.index[id]) { locate(id); return }
+          setFlash({ text: `${title}: not in the outline any more` })
+        }} />}
       {page === 'someday' && <SomedayTab onChanged={reload} />}
+      {page === 'plan' && <PlanTab />}
+      {page === 'daily' && <DailyApp initialDate={null} embedded />}
+      {page === 'bills' && <BillsTab />}
+      {page === 'thinki' && <ThinkiApp embedded />}
+      {page === 'contacts' && <ContactsTab initialId={contactId} onFlash={(text) => setFlash({ text })} />}
+      {page === 'projects' && (() => {
+        const open = projects.find((p) => p.front.id === boardId) ?? null
+        return (
+          <div className={open ? 'grid gap-6 lg:grid-cols-[minmax(0,1fr)_var(--pane)]' : ''}
+            style={{ '--pane': `${paneWidth}px` } as React.CSSProperties}>
+            <div className="min-w-0">
+              <ProjectsBoard projects={projects} items={items} selected={open?.front.id ?? null} onSelect={setBoardId} onChanged={reload}
+                onFlash={(text, undo) => setFlash({ text, undo: undo && (async () => { await undo(); setFlash(null) }) })} />
+            </div>
+            {open && (
+              // Beside the board on a laptop, above it on a phone.
+              <aside className="relative order-first lg:order-none lg:sticky lg:top-4 lg:self-start">
+                <div className="lg:max-h-[calc(100vh-2rem)] lg:overflow-y-auto">
+                  {projectDetail(open, () => setBoardId(null), '', '× close',
+                    <button className="text-sky-800 hover:underline" onClick={() => { setProjectId(open.front.id); setPage('do') }}>Work on it in Do</button>)}
+                </div>
+                <ResizeHandle side="right" width={paneWidth} onWidth={setPaneWidth} onReset={resetPaneWidth} min={340} max={1000} className="hidden lg:block" />
+              </aside>
+            )}
+          </div>
+        )
+      })()}
+      {page === 'calendar' && <CalendarTab actions={items} onChanged={reload} onLocate={locate} />}
 
       {page === 'do' && (
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px] xl:grid-cols-[250px_minmax(0,1fr)_320px]">
-      <aside className="hidden xl:block xl:sticky xl:top-4 xl:self-start xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_var(--right)] xl:grid-cols-[var(--left)_minmax(0,1fr)_var(--right)]"
+        style={{ '--left': `${doLeft}px`, '--right': `${doRight}px` } as React.CSSProperties}>
+      <aside className="relative hidden xl:block xl:sticky xl:top-4 xl:self-start">
+        <div className="xl:max-h-[calc(100vh-2rem)] xl:overflow-y-auto">
         <ProjectsPanel projects={projects} items={items} selected={projectId} onSelect={setProjectId} onChanged={reload}
           onFlash={(text, undo) => setFlash({ text, undo: undo && (async () => { await undo(); setFlash(null) }) })} />
+        </div>
+        <ResizeHandle side="left" width={doLeft} onWidth={setDoLeft} onReset={resetDoLeft} min={180} max={560} />
       </aside>
       <div className="min-w-0">
-      {project && (
-        <section className="mb-4 rounded-xl border border-sky-200 bg-white p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-xs uppercase tracking-wide text-sky-800">{project.domainTitle} project</p>
-              <h2 className="text-lg font-semibold text-gray-900 break-words">
-                <EditableTitle place={project.domain} id={project.front.id} title={project.front.title} onSaved={reload} />
-              </h2>
-              {project.front.purpose && <p className="text-sm text-gray-600 break-words">Why: {project.front.purpose}</p>}
-            </div>
-            <span className="flex shrink-0 gap-3 text-xs">
-              {project.domain === 'money' && <Link href={`/dough/front/${project.front.id}`} className="text-sky-800 hover:underline">Open in Dough</Link>}
-              <button className="text-gray-500 hover:text-gray-800" onClick={() => setProjectId(null)}>× all projects</button>
-            </span>
-          </div>
-          <div className="mt-2">
-            <ChainTree domain={project.domain} front={project.front} nextIds={nextIds} needsIds={needsIds} onChanged={reload}
-              index={view.index} fronts={view.outline.find((o) => o.domain.key === project.domain)?.fronts ?? []} domainTitles={domainTitles} />
-          </div>
-          <div className="mt-3 border-t border-gray-100 pt-3">
-            <ProjectDocs key={project.front.id} place={project.domain} project={project.front.id} />
-          </div>
-        </section>
-      )}
+      {project && projectDetail(project, () => setProjectId(null), 'mb-4')}
       {nowItems.length > 0 && (
         <section className="mb-4 rounded-xl border border-amber-200 bg-amber-50/50 p-3">
           <h2 className="mb-2 text-sm font-medium text-amber-950">Now: two-minute jobs <span className="font-normal text-amber-800">({nowItems.length}) just do them</span></h2>
@@ -199,7 +277,7 @@ export default function NextApp({ initial }: { initial: OverallView }) {
         Can do now <span className="text-gray-400">({shownItems.length}{shownItems.length !== items.length - nowItems.length ? ` of ${items.length - nowItems.length}` : ''})</span>
         <span className="ml-2 font-normal text-gray-400">click a task to rename, break down, link or move it · drag to put first things first</span>
       </h2>
-      <NextList items={shownItems} showDomain onDone={done} onAdd={addStep} onReorder={reorder} onPark={park} onDismiss={dismiss}
+      <NextList items={shownItems} showDomain onDone={done} onAdd={addStep} onReorder={reorder} onPark={park} onWait={wait} onDismiss={dismiss}
         index={view.index} onLocate={locateAction} tools={tools} steps={steps} onRenamed={reload} />
 
       {view.waiting.length > 0 && (
@@ -229,12 +307,19 @@ export default function NextApp({ initial }: { initial: OverallView }) {
       )}
 
       </div>
-      <aside className="space-y-6 lg:sticky lg:top-4 lg:self-start">
+      <aside className="relative lg:sticky lg:top-4 lg:self-start">
+        <ResizeHandle side="right" width={doRight} onWidth={setDoRight} onReset={resetDoRight} min={260} max={720} className="hidden lg:block" />
+        <div className="space-y-6">
+        <PrincipleToday date={new Date().toLocaleDateString('sv-SE')} />
+        <RoutinePanel date={new Date().toLocaleDateString('sv-SE')} />
+        <RoutinePanel list="consider" date={new Date().toLocaleDateString('sv-SE')} compact />
+        <WordPanel date={new Date().toLocaleDateString('sv-SE')} compact />
         <div className="xl:hidden">
           <ProjectsPanel projects={projects} items={items} selected={projectId} onSelect={setProjectId} onChanged={reload}
             onFlash={(text, undo) => setFlash({ text, undo: undo && (async () => { await undo(); setFlash(null) }) })} />
         </div>
         <CalendarPlanner upcoming={view.upcoming} onChanged={reload} onFlash={(text) => setFlash({ text })} />
+        </div>
       </aside>
       </div>
       )}
@@ -297,7 +382,7 @@ function QuickAdd({ view, onAdded }: { view: OverallView; onAdded: (where: strin
   const targets = useMemo(() => {
     const out: { value: string; label: string }[] = []
     for (const { domain, fronts } of view.outline) {
-      out.push({ value: `${domain.key}:`, label: domain.key === 'life' ? 'Life (on its own)' : `${domain.title} (a new front)` })
+      out.push({ value: `${domain.key}:`, label: domain.key === 'life' ? 'Life (on its own)' : `${domain.title} (a new project)` })
       const walk = (n: ChainNode, depth: number, path: string[]) => {
         if (n.done || n.parked) return
         if (depth === 0 || n.children.length) out.push({ value: `${domain.key}:${n.id}`, label: `${domain.title} › ${[...path, n.title].join(' › ')}` })

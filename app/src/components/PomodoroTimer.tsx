@@ -253,6 +253,13 @@ export default function PomodoroTimer() {
     }
 
     const next = advance(t, s, true)
+    // A finished focus session counts towards the routine habit that takes pomodoros.
+    if (t.phase === 'focus') {
+      void fetch('/api/routine/pomodoro', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: new Date().toLocaleDateString('sv-SE') }),
+      }).then(() => window.dispatchEvent(new Event('janki:routine'))).catch(() => {})
+    }
     // Auto-start stops after the long break: it is the natural end of a set,
     // and the timer shouldn't cycle all night if you walk away.
     commit(s.autoStart && t.phase !== 'long' ? run(next, s) : { ...next, due: true })

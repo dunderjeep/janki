@@ -30,6 +30,8 @@ export type FlatHeading = {
   closed: string | null
   ordered: boolean
   purpose: string | null
+  /** When anything under this project last changed, as org writes it: "[2026-11-26 Thu 14:03]". */
+  touched?: string | null
   signal: string | null
   /** A page to work on this front in, e.g. its Google Sheet. */
   workspace: string | null
@@ -55,6 +57,8 @@ export type ChainNode = {
   closed: string | null
   ordered: boolean
   purpose: string | null
+  /** When anything under this project last changed: "[2026-11-26 Thu 14:03]". */
+  touched: string | null
   signal: string | null
   workspace: string | null
   links: string[]
@@ -136,6 +140,13 @@ export function notYet(n: Due, today: string): boolean {
   return false
 }
 
+/** The day a held-back step comes up: its snooze day, or its deadline less the warning. */
+export function comesUpOn(n: Due): string | null {
+  if (n.snoozeDate) return n.snoozeDate
+  if (n.deadlineDate) return minusDays(n.deadlineDate, n.deadlineWarn)
+  return null
+}
+
 /** A dated task that is not due yet: what "coming up" lists, under the calendar. */
 export type Upcoming = {
   key: string
@@ -185,6 +196,7 @@ export function buildTree(flat: FlatHeading[]): ChainNode[] {
       closed: h.closed,
       ordered: h.ordered,
       purpose: h.purpose,
+      touched: h.touched ?? null,
       signal: h.signal,
       workspace: h.workspace,
       links: h.links,
@@ -331,7 +343,7 @@ export type NextAction = {
 
 /** A heading with nothing set: the base for a made-up node, such as a whole domain's root. */
 export const BLANK_NODE: Omit<ChainNode, 'id' | 'title' | 'children'> = {
-  todo: null, done: false, closed: null, ordered: false, purpose: null, signal: null, workspace: null, links: [], waits: [],
+  todo: null, done: false, closed: null, ordered: false, purpose: null, touched: null, signal: null, workspace: null, links: [], waits: [],
   scheduled: null, deadline: null, parked: false, tags: [], contexts: [], now: false, someday: false, waiting: false,
   waitingOn: null, snoozeDate: null, snoozeTime: null, deadlineDate: null, deadlineWarn: 14, effort: null, energy: null, attachments: [],
 }
@@ -368,6 +380,12 @@ export function indexOf(domain: string, fronts: ChainNode[], into: ChainIndex = 
 /** What still holds an action up: the headings it waits for that aren't done. An id that no longer exists holds nothing up. */
 export const waitingOn = (a: Pick<NextAction, 'waits'>, index: ChainIndex) => a.waits.filter((id) => index[id] && !index[id].done)
 
+/** Whether a front has an open step that is only waiting for its day. */
+function heldForLater(front: ChainNode, today: string): boolean {
+  const walk = (n: ChainNode): boolean => n.children.some((c) => !c.done && !c.someday && (notYet(c, today) || walk(c)))
+  return Boolean(today) && walk(front)
+}
+
 export function actionsFor(domain: DomainInfo, fronts: ChainNode[], today = ''): NextAction[] {
   const out: NextAction[] = []
   for (const front of fronts) {
@@ -390,6 +408,8 @@ export function actionsFor(domain: DomainInfo, fronts: ChainNode[], today = ''):
     }
     if (hits.length === 0) {
       if (!domain.nagEmpty && !front.todo) continue
+      // Its steps are only dated for later (teed up, snoozed): nothing to ask for yet.
+      if (heldForLater(front, today)) continue
       out.push({
         ...base, key: `chain:${front.id}`, slot: `chain:${front.id}`, id: front.id, title: front.title, path: [],
         then: null, needsStep: true, needsFirstStep: true,

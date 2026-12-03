@@ -32,7 +32,7 @@ export default function JobSearchPanel({ applications }: { applications: Applica
 
   const front = view?.fronts.find((f) => f.signal === 'joblowski' && !f.parked && !f.done) ?? null
   const mine = useMemo(() => (front ? view!.next.filter((a) => a.frontId === front.id) : NONE), [view, front])
-  const { items, flash, setFlash, error: actError, done, addStep, reorder, park, dismiss } = useNextActions(mine, reload)
+  const { items, flash, setFlash, error: actError, done, addStep, reorder, park, wait, dismiss } = useNextActions(mine, reload)
   const nextIds = useMemo(() => new Set(items.filter((a) => !a.needsStep && a.id).map((a) => a.id!)), [items])
   const needsIds = useMemo(() => new Set(items.filter((a) => a.needsStep && !a.needsFirstStep && a.id).map((a) => a.id!)), [items])
 
@@ -56,7 +56,7 @@ export default function JobSearchPanel({ applications }: { applications: Applica
       </div>
       <FlashBar flash={flash} onClose={() => setFlash(null)} />
       {actError && <p className="mb-2 text-xs text-red-700">{actError}</p>}
-      <NextList items={open ? items : items.slice(0, SHOWN)} showDomain={false} onDone={done} onAdd={addStep} onReorder={(keys) => reorder(open ? keys : [...keys, ...items.slice(SHOWN).map((a) => a.key)])} onPark={park} onDismiss={dismiss} />
+      <NextList items={open ? items : items.slice(0, SHOWN)} showDomain={false} onDone={done} onAdd={addStep} onReorder={(keys) => reorder(open ? keys : [...keys, ...items.slice(SHOWN).map((a) => a.key)])} onPark={park} onWait={wait} onDismiss={dismiss} />
       {open && (
         <div className="mt-3 rounded-lg border border-gray-200 bg-white p-3">
           <p className="mb-2 text-xs text-gray-500">Your own steps for the job search, from ~/org/dough.org. Jobs waiting in the tracker are added above on their own.</p>

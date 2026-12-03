@@ -50,7 +50,37 @@ async function writeIndex(tx: Tx, did: string, rkey: string, note: NoteRecord) {
   }
 }
 
+/**
+ * Something the host wants done to a note just before it is saved, given the
+ * note as it was (null for a new one). Kept on globalThis, because Next loads
+ * this module more than once (instrumentation and each route), and a hook
+ * registered in one copy must run in all.
+ */
+export type NoteWriteHook = { wants: (path: string) => boolean; beforeWrite: (before: NoteRecord | null, after: NoteRecord) => void }
+const writeHooks = ((globalThis as unknown as { __noteWriteHooks?: Map<string, NoteWriteHook> }).__noteWriteHooks ??= new Map())
+
+/** Registers (or replaces) the hook under `name`. */
+export function onNoteWrite(name: string, hook: NoteWriteHook): void {
+  writeHooks.set(name, hook)
+}
+
+async function runWriteHooks(tx: Tx, did: string, rkey: string, note: NoteRecord) {
+  const wanted = [...writeHooks.values()].filter((h) => h.wants(note.path))
+  if (!wanted.length) return
+  const { rows: [row] } = await tx.execute<{ value: NoteRecord }>(sql`
+    SELECT value FROM notes.records WHERE did = ${did} AND collection = ${NOTE} AND rkey = ${rkey}`)
+  for (const h of wanted) {
+    try {
+      h.beforeWrite(row?.value ?? null, note)
+    } catch (err) {
+      // A hook must never stop a save.
+      console.error('[notes] write hook failed', err)
+    }
+  }
+}
+
 async function writeNote(tx: Tx, did: string, rkey: string, note: NoteRecord) {
+  await runWriteHooks(tx, did, rkey, note)
   await tx.execute(sql`
     INSERT INTO notes.records (did, collection, rkey, value, created_at, updated_at)
     VALUES (${did}, ${NOTE}, ${rkey}, ${JSON.stringify(note)}::jsonb, ${note.createdAt}::timestamptz, ${note.updatedAt ?? note.createdAt}::timestamptz)

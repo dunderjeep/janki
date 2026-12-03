@@ -9,10 +9,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChainNode, NextAction, AttachmentInfo, Upcoming } from '@/lib/chains/tree'
 import type { Trashed } from '@/lib/chains/notesChains'
-import { effortMinutes } from '@/lib/chains/tree'
+import { comesUpOn, effortMinutes, notYet } from '@/lib/chains/tree'
 import type { InboxItem, InboxView, ListedTask, Review } from '@/lib/chains/gtd'
 import { api, chainOp, message } from './NextList'
 import { TaskDocs } from './docs'
+import { poCapture } from '@/lib/thinki/tools'
 
 // ── Days ──────────────────────────────────────────────────────────────────────
 
@@ -44,7 +45,7 @@ function quickSnoozes(at = new Date()): [string, string][] {
     ['In a month', plus(30)],
   ]
 }
-const pretty = (day: string) => new Date(`${day.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+const pretty = (day: string) => new Date(`${day.slice(0, 10)}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short', month: 'short', day: 'numeric' })
 
 // ── Small parts ───────────────────────────────────────────────────────────────
 
@@ -75,7 +76,7 @@ export function SnoozeMenu({ onSnooze, busy }: { onSnooze: (day: string) => void
       <div className="flex flex-wrap items-center gap-1.5">
         {quick.map(([label, when]) => (
           <button key={label} className={btn} disabled={busy} onClick={() => onSnooze(when)} title={`Until ${whenLabel(when)}`}>
-            {label} <span className="text-gray-400">· {when.length > 10 ? (when.slice(0, 10) === iso(new Date()) ? when.slice(11) : `${new Date(`${when.slice(0, 10)}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short' })} ${when.slice(11)}`) : pretty(when)}</span>
+            {label} <span className="text-gray-400">· {when.length > 10 ? (when.slice(0, 10) === iso(new Date()) ? when.slice(11) : `${new Date(`${when.slice(0, 10)}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short' })} ${when.slice(11)}`) : pretty(when)}</span>
           </button>
         ))}
       </div>
@@ -210,6 +211,13 @@ export function TaskTools({ a, knownContexts, onChanged, onFlash }: {
         <button className={btn} disabled={busy} onClick={() => run(() => set('todo', 'SOMEDAY'), `Someday/maybe: ${a.title}`, () => set('todo', 'TODO').then(() => undefined))}>
           Someday/maybe
         </button>
+        <button className={btn} disabled={busy} title="Into THINKi's hopper to think it through. The task stays here."
+          onClick={() => run(async () => {
+            const r = await toThinki({ place: a.domain, taskId: id })
+            onFlash(r.already ? `Already in THINKi: ${a.title}` : `In THINKi’s hopper: ${a.title}`)
+          })}>
+          🪜 Think it through
+        </button>
         <form className="flex gap-1" onSubmit={(e) => {
           e.preventDefault()
           if (!who.trim()) return
@@ -310,9 +318,39 @@ export function FilterBar({ items, filter, onChange }: { items: NextAction[]; fi
 
 // ── Capture and the inbox ─────────────────────────────────────────────────────
 
+/** The first web address in what was typed (http(s)://… or www.…), as a full URL, or null. */
+export function urlIn(text: string): URL | null {
+  const m = text.match(/\b(?:https?:\/\/|www\.)[^\s<>"']+/i)
+  if (!m) return null
+  const raw = m[0].replace(/[),.;:!?]+$/, '')
+  try { return new URL(/^www\./i.test(raw) ? `https://${raw}` : raw) } catch { return null }
+}
+
+/**
+ * Opens a typed address: one of janki's own pages opens here, in its app;
+ * anywhere else opens in a new tab.
+ */
+function openUrl(url: URL) {
+  if (url.origin === window.location.origin) window.location.assign(url.pathname + url.search + url.hash)
+  else window.open(url.href, '_blank', 'noopener,noreferrer')
+}
+
+/**
+ * Into THINKi's hopper, to think it through: an inbox item leaves the inbox; a
+ * task stays where it is, and the thought links back to it.
+ */
+export function toThinki(b: { inboxId: string } | { place: string; taskId: string }) {
+  return api<{ id: string; already?: boolean }>('/api/thinki', 'POST', 'inboxId' in b ? { op: 'fromInbox', ...b } : { op: 'fromTask', ...b })
+}
+
 /** Gets a thing out of your head and into the inbox. */
-export function CaptureBox({ onCaptured, autoFocus, big }: { onCaptured?: (title: string) => void; autoFocus?: boolean; big?: boolean }) {
+/** Where a capture went: Next's inbox, or THINKi's hopper for a "Po:" line. */
+export type CaptureWhere = 'inbox' | 'thinki'
+
+export function CaptureBox({ onCaptured, autoFocus, big }: { onCaptured?: (title: string, where: CaptureWhere) => void; autoFocus?: boolean; big?: boolean }) {
   const [title, setTitle] = useState('')
+  const url = useMemo(() => urlIn(title), [title])
+  const here = url && typeof window !== 'undefined' && url.origin === window.location.origin
   const [detail, setDetail] = useState('')
   const [more, setMore] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -323,8 +361,8 @@ export function CaptureBox({ onCaptured, autoFocus, big }: { onCaptured?: (title
     setBusy(true)
     setError('')
     try {
-      await api('/api/gtd/inbox', 'POST', { title: title.trim(), detail })
-      onCaptured?.(title.trim())
+      const r = await api<{ thinki?: boolean }>('/api/gtd/inbox', 'POST', { title: title.trim(), detail })
+      onCaptured?.(r.thinki ? poCapture(title) ?? title.trim() : title.trim(), r.thinki ? 'thinki' : 'inbox')
       setTitle('')
       setDetail('')
       setMore(false)
@@ -344,6 +382,16 @@ export function CaptureBox({ onCaptured, autoFocus, big }: { onCaptured?: (title
       {more
         ? <textarea className={`${input} w-full`} rows={3} placeholder="Any detail (optional)" value={detail} onChange={(e) => setDetail(e.target.value)} />
         : <button type="button" className="text-xs text-gray-500 hover:text-sky-800" onClick={() => setMore(true)}>+ add detail</button>}
+      {poCapture(title) !== null && <p className="text-xs text-gray-600">Starts with Po: it goes to THINKi’s hopper, not the inbox.</p>}
+      {url && (
+        <p className="flex flex-wrap items-center gap-2 text-xs text-gray-600">
+          <span>That&apos;s a link{here ? ' to janki' : ''}:</span>
+          <button type="button" className={btn} onClick={() => openUrl(url)} title={url.href}>
+            {here ? `Open ${url.pathname} here` : `Open ${url.hostname} ↗`}
+          </button>
+          <span className="text-gray-400">or Capture to keep it in the inbox</span>
+        </p>
+      )}
       {error && <p className="text-xs text-red-700">{error}</p>}
     </form>
   )
@@ -364,7 +412,7 @@ export function useInbox() {
   return { view, error, reload }
 }
 
-type Place = { value: string; label: string; place: string; parent: string | null }
+export type Place = { value: string; label: string; place: string; parent: string | null }
 
 /** Lists and projects a thing can go into: the top of each list, then every open project in it. */
 export function placesIn(outline: { domain: { key: string; title: string }; fronts: ChainNode[] }[]): Place[] {
@@ -385,14 +433,19 @@ export function placesIn(outline: { domain: { key: string; title: string }; fron
  * One inbox item at a time, and the GTD question about it. Each answer moves
  * it out of the inbox, so working down this card is how the inbox gets to zero.
  */
-function ProcessCard({ item, places, knownContexts, onDone, onRenamed }: {
+export function ProcessCard({ item, places, knownContexts, onDone, onRenamed, onThought, compact }: {
   item: InboxItem
   places: Place[]
   knownContexts: string[]
   onDone: (said: string) => void
   onRenamed?: () => void | Promise<void>
+  /** After Think: the new thought, to open it. Without it, onDone says where it went. */
+  onThought?: (id: string) => void
+  /** In a narrow column (THINKi's hopper): two buttons a row, no heading. */
+  compact?: boolean
 }) {
-  const [mode, setMode] = useState<null | 'next' | 'project' | 'waiting' | 'snooze'>(null)
+  const [mode, setMode] = useState<null | 'next' | 'project' | 'waiting' | 'snooze' | 'into'>(null)
+  const [find, setFind] = useState('')
   const [target, setTarget] = useState(places[0]?.value ?? 'life:')
   const [contexts, setContexts] = useState<string[]>([])
   const [effort, setEffort] = useState('')
@@ -401,7 +454,7 @@ function ProcessCard({ item, places, knownContexts, onDone, onRenamed }: {
   const [who, setWho] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  useEffect(() => { setMode(null); setContexts([]); setEffort(''); setEnergy(''); setFirst(''); setWho(''); setError('') }, [item.id])
+  useEffect(() => { setMode(null); setContexts([]); setEffort(''); setEnergy(''); setFirst(''); setWho(''); setError(''); setFind('') }, [item.id])
   const where = places.find((p) => p.value === target) ?? places[0]
   const decide = async (decision: Record<string, unknown>) => {
     setBusy(true)
@@ -415,28 +468,45 @@ function ProcessCard({ item, places, knownContexts, onDone, onRenamed }: {
       setBusy(false)
     }
   }
+  const think = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const { id } = await toThinki({ inboxId: item.id })
+      if (onThought) onThought(id)
+      else onDone('Into THINKi’s hopper, to think it through')
+    } catch (err) {
+      setError(message(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   const PlaceSelect = ({ projectsToo = true }: { projectsToo?: boolean }) => (
     <select className="min-w-0 flex-1 rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-sm" value={target} onChange={(e) => setTarget(e.target.value)}>
       {places.filter((p) => projectsToo || p.parent === null).map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
     </select>
   )
   return (
-    <section className="rounded-xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white p-4">
-      <p className="text-xs font-medium uppercase tracking-wide text-sky-800">What is it, and what&apos;s the next action?</p>
-      <p className="mt-1 text-lg font-semibold text-gray-900 break-words">
+    <section className={`rounded-xl border border-sky-200 bg-gradient-to-br from-sky-50 to-white ${compact ? 'p-2.5' : 'p-4'}`}>
+      {!compact && <p className="text-xs font-medium uppercase tracking-wide text-sky-800">What is it, and what&apos;s the next action?</p>}
+      <p className={`mt-1 font-semibold text-gray-900 break-words ${compact ? 'text-sm' : 'text-lg'}`}>
         <EditableTitle place="inbox" id={item.id} title={item.title} onSaved={onRenamed} />
       </p>
       {item.created && <p className="text-xs text-gray-500">captured {item.created.replace(/[[\]]/g, '')}</p>}
       {item.attachments.length > 0 && <p className="text-xs text-gray-500">📎 {item.attachments.map((a) => a.name).join(', ')}</p>}
 
-      <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+      <div className={`mt-3 grid grid-cols-2 gap-1.5 ${compact ? '' : 'sm:grid-cols-3 lg:grid-cols-5'}`}>
         <button className={btn} disabled={busy} onClick={() => decide({ kind: 'now' })} title="Under two minutes: do it now">⚡ Do it now</button>
         <button className={btn} disabled={busy} onClick={() => setMode('next')}>➜ Next action…</button>
-        <button className={btn} disabled={busy} onClick={() => setMode('project')}>▤ Project…</button>
+        <button className={btn} disabled={busy} onClick={() => { setMode('into'); setFind('') }} title="File it in a project you already have">▣ Into a project…</button>
+        <button className={btn} disabled={busy} onClick={() => setMode('project')}>▤ New project…</button>
         <button className={btn} disabled={busy} onClick={() => setMode('waiting')}>⏳ Waiting for…</button>
         <button className={btn} disabled={busy} onClick={() => setMode('snooze')}>⏰ Snooze…</button>
-        <button className={btn} disabled={busy} onClick={() => decide({ kind: 'someday', place: where.place })}>☁ Someday</button>
-        <button className={btn} disabled={busy} onClick={() => decide({ kind: 'note' })} title="Not a task: keep it as a note">🗒 Keep as note</button>
+        <button className={btn} disabled={busy} onClick={() => void think()} title="Not sure yet: into THINKi's hopper, to think it through (To Lo Po So Go)">🪜 Think…</button>
+        <button className={btn} disabled={busy} onClick={() => decide({ kind: 'someday', place: where.place, parent: where.parent })}
+          title={where.parent ? `Someday, in ${where.label}` : undefined}>☁ Someday</button>
+        <button className={btn} disabled={busy} onClick={() => decide({ kind: 'note' })} title="Not a task: keep it as a note of its own. To keep it in a project, Into a project… → a note">🗒 Keep as note</button>
+        <button className={btn} disabled={busy} onClick={() => decide({ kind: 'prompt' })} title="An idea to write from: into Scatterbrain's Writing prompts">✎ Writing prompt</button>
         <button className={`${btn} hover:border-red-400`} disabled={busy} onClick={() => decide({ kind: 'trash' })}>🗑 Trash</button>
       </div>
 
@@ -456,8 +526,9 @@ function ProcessCard({ item, places, knownContexts, onDone, onRenamed }: {
         </div>
       )}
       {mode === 'project' && (
-        <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); void decide({ kind: 'project', place: where.place, firstStep: first }) }}>
-          <div className="flex gap-2"><span className="pt-1.5 text-xs text-gray-500">in</span><PlaceSelect projectsToo={false} /></div>
+        <form className="mt-3 space-y-2" onSubmit={(e) => { e.preventDefault(); void decide({ kind: 'project', place: where.place, parent: where.parent, firstStep: first }) }}>
+          <div className="flex gap-2"><span className="pt-1.5 text-xs text-gray-500">in</span><PlaceSelect /></div>
+          {where.parent && <p className="text-xs text-gray-500">A sub-project of {where.label.split(' › ').slice(1).join(' › ')}.</p>}
           <div className="flex gap-2">
             <input className={`${input} flex-1`} placeholder="Its first physical step (optional)" value={first} onChange={(e) => setFirst(e.target.value)} />
             <button className={primary} disabled={busy}>Make it a project</button>
@@ -473,6 +544,46 @@ function ProcessCard({ item, places, knownContexts, onDone, onRenamed }: {
           </div>
         </form>
       )}
+      {mode === 'into' && (() => {
+        const projects = places.filter((p) => p.parent !== null)
+        const q = find.trim().toLowerCase()
+        const shown = q ? projects.filter((p) => p.label.toLowerCase().includes(q)) : projects
+        const chosen = where.parent ? where : null
+        return (
+          <div className="mt-3 space-y-2">
+            <input className={`${input} w-full`} autoFocus placeholder={`Find a project (${projects.length})…`} value={find}
+              onChange={(e) => setFind(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter' && shown[0]) { e.preventDefault(); setTarget(shown[0].value) } }} />
+            <ul className="max-h-56 overflow-y-auto rounded-lg border border-gray-200 bg-white">
+              {shown.map((p) => {
+                const [list, ...path] = p.label.split(' › ')
+                const on = p.value === target
+                return (
+                  <li key={p.value}>
+                    <button type="button" onClick={() => setTarget(p.value)} aria-pressed={on}
+                      className={`flex w-full items-baseline gap-2 px-3 py-1.5 text-left text-sm ${on ? 'bg-sky-100 text-sky-950' : 'text-gray-800 hover:bg-gray-50'}`}>
+                      <span className="min-w-0 flex-1 truncate">{path.join(' › ')}</span>
+                      <span className="shrink-0 text-[11px] text-gray-400">{list}</span>
+                    </button>
+                  </li>
+                )
+              })}
+              {shown.length === 0 && <li className="px-3 py-2 text-sm text-gray-400">No project matches “{find}”</li>}
+            </ul>
+            {chosen && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-gray-500">Into <b className="font-medium text-gray-800">{chosen.label.split(' › ').slice(1).join(' › ')}</b> as</span>
+                <button className={primary} disabled={busy} onClick={() => decide({ kind: 'next', place: chosen.place, parent: chosen.parent })}>a next action</button>
+                <button className={btn} disabled={busy} onClick={() => decide({ kind: 'note', place: chosen.place, parent: chosen.parent })}
+                  title="Not a task: a note on the project's Documents tab">🗒 a note</button>
+                <button className={btn} disabled={busy} onClick={() => setMode('waiting')}>a waiting-for…</button>
+                <button className={btn} disabled={busy} onClick={() => setMode('project')}>a sub-project…</button>
+                <button className={btn} disabled={busy} onClick={() => setMode('next')}>a next action, with details…</button>
+              </div>
+            )}
+          </div>
+        )
+      })()}
       {mode === 'snooze' && (
         <div className="mt-3">
           <p className="mb-1 text-xs text-gray-500">Back in the inbox on…</p>
@@ -491,8 +602,12 @@ export function InboxTab({ inbox, places, knownContexts, onChanged }: {
   onChanged: () => Promise<void>
 }) {
   const [said, setSaid] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
   const { view, error, reload } = inbox
   const items = view?.items ?? []
+  // The card works on the item picked from the list, or the oldest one.
+  const current = items.find((i) => i.id === picked) ?? items[0]
+  const rest = items.filter((i) => i !== current)
   return (
     <div className="space-y-4">
       <CaptureBox onCaptured={() => void reload()} />
@@ -501,19 +616,44 @@ export function InboxTab({ inbox, places, knownContexts, onChanged }: {
       {view && items.length === 0 && (
         <p className="rounded-xl border border-dashed border-gray-300 p-5 text-center text-sm text-gray-500">Inbox zero. Nothing left to decide.</p>
       )}
-      {items[0] && (
-        <ProcessCard item={items[0]} places={places} knownContexts={knownContexts} onRenamed={() => void reload()} onDone={async (s) => {
-          setSaid(`${items[0].title}: ${s}`)
+      {current && (
+        <ProcessCard item={current} places={places} knownContexts={knownContexts} onRenamed={() => void reload()} onDone={async (s) => {
+          setSaid(`${current.title}: ${s}`)
+          setPicked(null)
           await Promise.all([reload(), onChanged()])
         }} />
       )}
-      {items.length > 1 && (
+      {rest.length > 0 && (
         <section>
-          <h3 className="mb-1 text-sm font-medium text-gray-700">Still to process <span className="text-gray-400">({items.length - 1})</span></h3>
+          <h3 className="mb-1 text-sm font-medium text-gray-700">Still to process <span className="text-gray-400">({rest.length})</span> <span className="font-normal text-gray-400">click one to decide it now</span></h3>
           <ul className="space-y-1">
-            {items.slice(1).map((i) => (
-              <li key={i.id} className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-800 break-words">
-                <EditableTitle place="inbox" id={i.id} title={i.title} onSaved={() => void reload()} />
+            {rest.map((i) => (
+              <li key={i.id} role="button" tabIndex={0} title="Decide this one now"
+                onClick={() => setPicked(i.id)}
+                onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); setPicked(i.id) } }}
+                className="group flex cursor-pointer items-start justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-800 hover:border-sky-300 hover:bg-sky-50 focus:outline-none focus:ring-2 focus:ring-sky-400">
+                <span className="min-w-0 break-words">
+                  <EditableTitle place="inbox" id={i.id} title={i.title} onSaved={() => void reload()} />
+                </span>
+                <span className="flex shrink-0 gap-2">
+                  {([['think', '🪜', 'Think', 'hover:text-sky-700 focus:text-sky-700'], ['prompt', '✎', 'Writing prompt', 'hover:text-sky-700 focus:text-sky-700'], ['trash', '🗑', 'Trash', 'hover:text-red-600 focus:text-red-600']] as const).map(([kind, icon, label, tone]) => (
+                    <button key={kind} type="button" aria-label={`${label}: ${i.title}`}
+                      title={kind === 'prompt' ? "Into Scatterbrain's Writing prompts" : kind === 'think' ? "Into THINKi's hopper, to think it through" : label}
+                      className={`text-gray-300 ${tone} sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100`}
+                      onClick={async (e) => {
+                        e.stopPropagation()
+                        try {
+                          const { said: s } = kind === 'think'
+                            ? (await toThinki({ inboxId: i.id }), { said: 'Into THINKi’s hopper' })
+                            : await api<{ said: string }>('/api/gtd/process', 'POST', { id: i.id, decision: { kind } })
+                          setSaid(`${i.title}: ${s}`)
+                          await Promise.all([reload(), onChanged()])
+                        } catch (err) {
+                          setSaid(`${i.title}: ${message(err)}`)
+                        }
+                      }}>{icon}</button>
+                  ))}
+                </span>
               </li>
             ))}
           </ul>
@@ -541,12 +681,24 @@ export function InboxTab({ inbox, places, knownContexts, onChanged }: {
 
 // ── Review and someday ────────────────────────────────────────────────────────
 
-function TaskLines({ list, empty, action }: { list: ListedTask[]; empty: string; action?: (t: ListedTask) => React.ReactNode }) {
+function TaskLines({ list, empty, action, onOpen }: {
+  list: ListedTask[]
+  empty: string
+  action?: (t: ListedTask) => React.ReactNode
+  /** Given, a row opens the task itself when clicked. */
+  onOpen?: (t: ListedTask) => void
+}) {
   if (!list.length) return <p className="text-sm text-gray-400">{empty}</p>
   return (
     <ul className="space-y-1">
       {list.map((t) => (
-        <li key={`${t.place}:${t.id}`} className="flex items-start justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5">
+        <li key={`${t.place}:${t.id}`}
+          {...(onOpen && {
+            role: 'button', tabIndex: 0, title: 'Open it',
+            onClick: () => onOpen(t),
+            onKeyDown: (e: React.KeyboardEvent) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); onOpen(t) } },
+          })}
+          className={`flex items-start justify-between gap-2 rounded-lg border border-gray-200 bg-white px-3 py-1.5 ${onOpen ? 'cursor-pointer hover:border-sky-300 hover:bg-sky-50 focus:outline-none focus:ring-2 focus:ring-sky-400' : ''}`}>
           <div className="min-w-0">
             <p className="text-sm text-gray-800 break-words">{t.title}</p>
             <p className="text-xs text-gray-500">{[t.placeTitle, ...t.path].join(' › ')}{t.who ? ` · waiting for ${t.who}` : ''}{t.date ? ` · ${pretty(t.date)}` : ''}</p>
@@ -586,12 +738,15 @@ export function SomedayTab({ onChanged }: { onChanged: () => Promise<void> }) {
  * project a next action, chase what you are waiting for, look ahead at what
  * comes back, and through someday. Then say it is done.
  */
-export function ReviewTab({ stuck, inboxCount, goInbox, onChanged }: {
+export function ReviewTab({ stuck, inboxCount, goInbox, onChanged, onOpen }: {
   stuck: NextAction[]
   inboxCount: number
   goInbox: () => void
   onChanged: () => Promise<void>
+  /** Opens a task where it lives: the inbox, or its heading in the outline. */
+  onOpen: (place: string, id: string, title: string) => void
 }) {
+  const open = (t: ListedTask) => onOpen(t.place, t.id, t.title)
   const [r, setR] = useState<Review | null>(null)
   const reload = useCallback(async () => setR(await api<Review>('/api/gtd/review')), [])
   useEffect(() => { void reload() }, [reload])
@@ -615,14 +770,21 @@ export function ReviewTab({ stuck, inboxCount, goInbox, onChanged }: {
         {step(2, 'Every project has a next action', stuck.length === 0)}
         {stuck.length === 0
           ? <p className="text-sm text-gray-500">None stuck.</p>
-          : <ul className="space-y-1">{stuck.map((a) => <li key={a.key} className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-1.5 text-sm text-amber-950">{a.title} <span className="text-xs text-amber-800">({a.domainTitle}) · answer it in Do</span></li>)}</ul>}
+          : <ul className="space-y-1">{stuck.map((a) => (
+              <li key={a.key}>
+                <button type="button" title="Open it in the outline" disabled={!a.id} onClick={() => a.id && onOpen(a.domain, a.id, a.title)}
+                  className="w-full rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-1.5 text-left text-sm text-amber-950 enabled:hover:border-amber-400 enabled:hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-400">
+                  {a.title} <span className="text-xs text-amber-800">({a.domainTitle}) · answer it in the outline</span>
+                </button>
+              </li>
+            ))}</ul>}
       </section>
-      <section>{step(3, 'Chase what you are waiting for', false)}<TaskLines list={r.waiting} empty="Waiting on no one." /></section>
-      <section>{step(4, 'Look at what comes back in the next two weeks', false)}<TaskLines list={r.comingBack} empty="Nothing snoozed until then." /></section>
-      <section>{step(5, 'Look through someday/maybe', false)}<TaskLines list={r.someday} empty="Nothing on someday/maybe." /></section>
+      <section>{step(3, 'Chase what you are waiting for', false)}<TaskLines list={r.waiting} empty="Waiting on no one." onOpen={open} /></section>
+      <section>{step(4, 'Look at what comes back in the next two weeks', false)}<TaskLines list={r.comingBack} empty="Nothing snoozed until then." onOpen={open} /></section>
+      <section>{step(5, 'Look through someday/maybe', false)}<TaskLines list={r.someday} empty="Nothing on someday/maybe." onOpen={open} /></section>
       <section>
         <h3 className="mb-1.5 text-sm font-semibold text-gray-800">Done this week <span className="font-normal text-gray-400">({r.done.length})</span></h3>
-        <TaskLines list={r.done} empty="Nothing ticked off in the last seven days." />
+        <TaskLines list={r.done} empty="Nothing ticked off in the last seven days." onOpen={open} />
       </section>
       <button className={primary} onClick={async () => { await api('/api/gtd/review', 'POST', {}); await Promise.all([reload(), onChanged()]) }}>
         Review done for this week
@@ -712,7 +874,7 @@ export function CalendarPlanner({ upcoming, onChanged, onFlash }: {
         <div className="mb-2 flex items-center justify-between">
           <button className="px-2 text-gray-500 hover:text-gray-900" aria-label="Previous month"
             onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() - 1, 1))}>‹</button>
-          <span className="text-sm font-medium text-gray-800">{month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</span>
+          <span className="text-sm font-medium text-gray-800">{month.toLocaleDateString('en-GB', { month: 'long', year: 'numeric' })}</span>
           <button className="px-2 text-gray-500 hover:text-gray-900" aria-label="Next month"
             onClick={() => setMonth((m) => new Date(m.getFullYear(), m.getMonth() + 1, 1))}>›</button>
         </div>
@@ -845,6 +1007,16 @@ export type Project = {
   moved: string | null
   /** A day it is snoozed until, if it is. */
   until: string | null
+  /** When it last changed ("YYYY-MM-DD HH:MM"): its TOUCHED stamp or a step ticked off, whichever is later. */
+  updated: string | null
+  /** The first open step that is only waiting for its day (snoozed, or a deadline not yet in its warning window). */
+  upcoming: { title: string; on: string } | null
+}
+
+/** "[2026-11-26 Thu 14:03]" → "2026-11-26 14:03" (a day alone stays a day), so stamps compare as text. */
+const sortable = (stamp: string | null) => {
+  const m = stamp && /(\d{4}-\d{2}-\d{2})(?:[^\d\]]*(\d{1,2}:\d{2}))?/.exec(stamp)
+  return m ? (m[2] ? `${m[1]} ${m[2].padStart(5, '0')}` : m[1]) : null
 }
 
 /** How long a project can go without a step done before it is marked stalled, as in Dough. */
@@ -855,6 +1027,11 @@ export const STALL_DAYS = 14
  * task (it has no TODO of its own) and not a plain list (tagged `area`, like
  * Bills or Tasks). Dough's fronts are projects in exactly this sense.
  */
+/** A project's own page, the same for every project. */
+export function projectHref(id: string): string {
+  return `/project/${id}`
+}
+
 export function projectsOf(outline: { domain: { key: string; title: string }; fronts: ChainNode[] }[]): Project[] {
   const out: Project[] = []
   const today = todayIso()
@@ -863,14 +1040,22 @@ export function projectsOf(outline: { domain: { key: string; title: string }; fr
       if (f.todo || f.done || f.tags.includes('area')) continue
       let open = 0
       let moved: string | null = null
+      let updated = sortable(f.touched)
+      let upcoming: Project['upcoming'] = null
       const walk = (n: ChainNode) => {
-        if (n !== f && n.todo && !n.done && !n.someday) open++
+        if (n !== f && n.todo && !n.done && !n.someday) {
+          open++
+          const on = notYet(n, today) ? comesUpOn(n) : null
+          if (on && (!upcoming || on < upcoming.on)) upcoming = { title: n.title, on }
+        }
         const m = n.closed && /(\d{4}-\d{2}-\d{2})/.exec(n.closed)
         if (m && (!moved || m[1] > moved)) moved = m[1]
+        const c = sortable(n.closed)
+        if (c && (!updated || c > updated)) updated = c
         n.children.forEach(walk)
       }
       walk(f)
-      out.push({ domain: domain.key, domainTitle: domain.title, front: f, open, moved, until: f.snoozeDate && f.snoozeDate > today ? f.snoozeDate : null })
+      out.push({ domain: domain.key, domainTitle: domain.title, front: f, open, moved, updated, upcoming, until: f.snoozeDate && f.snoozeDate > today ? f.snoozeDate : null })
     }
   }
   return out
@@ -920,13 +1105,13 @@ export function ProjectsPanel({ projects, items, selected, onSelect, onChanged, 
                 {stalled && <span className="ml-1 rounded bg-amber-100 px-1 text-amber-900">stalled {daysSince(p.moved!)} d</span>}
               </span>
               {!p.until && (
-                <span className={`mt-0.5 block text-xs break-words ${next?.needsStep || !next ? 'text-amber-800' : 'text-gray-700'}`}>
-                  {next && !next.needsStep ? `→ ${next.title}` : 'needs a next step'}
+                <span className={`mt-0.5 block text-xs break-words ${next && !next.needsStep ? 'text-gray-700' : p.upcoming ? 'text-gray-500' : 'text-amber-800'}`}>
+                  {next && !next.needsStep ? `→ ${next.title}` : p.upcoming ? `→ ${p.upcoming.title} · from ${pretty(p.upcoming.on)}` : 'needs a next step'}
                 </span>
               )}
             </button>
             <div className="mt-1 flex flex-wrap gap-x-3 text-[11px]">
-              {p.domain === 'money' && <a className="text-sky-800 hover:underline" href={`/dough/front/${p.front.id}`}>Dough</a>}
+              <a className="text-sky-800 hover:underline" href={projectHref(p.front.id)}>Open</a>
               <button className="text-gray-500 hover:text-gray-800" onClick={() => setSnoozing(snoozing === p.front.id ? null : p.front.id)}>{p.until ? 'Reschedule' : 'Snooze'}</button>
               {p.until && <button className="text-gray-500 hover:text-gray-800" onClick={async () => { await api('/api/gtd/snooze', 'POST', { place: p.domain, id: p.front.id, until: null }); onFlash(`Awake: ${p.front.title}`); await onChanged() }}>Wake</button>}
               <button className="text-gray-500 hover:text-gray-800" onClick={() => set(p, 'parked', 't', `Parked: ${p.front.title}`, 'nil')}>Park</button>

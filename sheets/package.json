@@ -1,0 +1,35 @@
+{
+  "name": "sheets",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Spreadsheets: workbooks kept in the database, edited with Univer, exported to .xlsx, .ods or .csv.",
+  "type": "module",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./server": "./src/server.ts",
+    "./ui": "./src/ui/index.ts"
+  },
+  "dependencies": {
+    "@janki/app-kit": "*",
+    "@univerjs/preset-sheets-core": "^1.6.0",
+    "@univerjs/presets": "^1.6.0",
+    "drizzle-orm": "^0.45.1",
+    "nanoid": "^5.1.6",
+    "rxjs": "^7.8.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "peerDependencies": {
+    "next": ">=15",
+    "react": ">=19",
+    "react-dom": ">=19"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "typescript": "^5"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  }
+}

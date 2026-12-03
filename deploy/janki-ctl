@@ -129,14 +129,37 @@ case "${1:-open}" in
   rebuild)
     # A rebuild restarts the server, so it needs the database up for the same
     # reason a start does — otherwise the new build boots onto nothing.
+    #
+    # The build needs about 3 GB. On this 15 GB box with swap full it was
+    # killed by the kernel, and the kill took the whole gnome-terminal server
+    # (every terminal tab) with it. So: say first when memory is short and
+    # which dev servers are holding it; and build in a scope of its own with a
+    # ceiling, so running out kills only the build, and says so.
     docker_up
     exec gnome-terminal --title="janki rebuild" -- bash -c "
       cd '$REPO/app' || exit 1
+      free_mb=\$(awk '/MemAvailable/{a=\$2} /SwapFree/{s=\$2} END{print int((a+s)/1024)}' /proc/meminfo)
+      if [ \"\$free_mb\" -lt 3500 ]; then
+        echo \"==> Only \$free_mb MB free (RAM + swap); the build needs about 3500.\"
+        echo '    The biggest things running:'
+        ps -eo rss,args --sort=-rss | awk 'NR>1 && NR<=8 {printf \"    %5d MB  %s\n\", \$1/1024, substr(\$0, index(\$0,\$2), 90)}'
+        echo '    Dev servers of other projects:'
+        systemctl --user list-units --type=service --state=running --no-legend | awk '/-dev\.service/ {print \"     \", \$1}'
+        echo '    (systemctl --user stop <name> frees one; janki-ctl servers lists them all.)'
+        read -r -p 'Build anyway? [y/N] ' ok
+        [ \"\$ok\" = y ] || { echo 'Not built.'; read -r; exit 1; }
+      fi
       echo '==> Building janki…'
-      if npm run build:prod; then
+      systemd-run --user --scope --quiet --unit=janki-build-\$\$ -p MemoryMax=4500M -p MemorySwapMax=1G npm run build:prod
+      code=\$?
+      if [ \$code -eq 0 ]; then
         systemctl --user restart '$UNIT'
         notify-send -a janki -i '$ICON' 'janki rebuilt' 'Server restarted'
         echo; echo '==> Done. Server restarted.'
+      elif [ \$code -eq 137 ] || [ \$code -eq 143 ]; then
+        notify-send -a janki -i '$ICON' -u critical 'janki build ran out of memory' 'Close something and rebuild'
+        echo; echo '==> OUT OF MEMORY: the build was stopped at its ceiling. Nothing else was touched;'
+        echo '    the server still runs the previous build. Stop a dev server or two, then rebuild.'
       else
         notify-send -a janki -i '$ICON' -u critical 'janki build failed' 'See terminal'
         echo; echo '==> BUILD FAILED.'
